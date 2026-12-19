@@ -19,7 +19,7 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_ope
 import certifi
 
 
-APP_VERSION = "1.7.1"
+APP_VERSION = "1.8.0-beta.1"
 REPOSITORY = "ReeceRRG12/PiNT-Desktop"
 _LATEST = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 _MAX_JSON = 1024 * 1024
@@ -61,7 +61,11 @@ def parse_release(data, system, machine):
     if not isinstance(tag, str) or not _STABLE_TAG.fullmatch(tag):
         raise UpdateError("The release version is invalid.")
     version = tag[1:]
-    if tuple(map(int, version.split("."))) <= tuple(map(int, APP_VERSION.split("."))):
+    # A stable build supersedes a beta of the same version. Never downgrade.
+    installed, _, preview = APP_VERSION.partition("-")
+    current = tuple(map(int, installed.split(".")))
+    candidate = tuple(map(int, version.split(".")))
+    if candidate < current or (candidate == current and not preview):
         return None
 
     suffix = _PACKAGES.get((system, machine.lower()))

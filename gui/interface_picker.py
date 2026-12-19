@@ -69,6 +69,9 @@ def _enumerate_interfaces():
                 continue
     except Exception:
         pass
+    if not interfaces:
+        from network.flow_path import fallback_interfaces
+        interfaces = fallback_interfaces()
     interfaces.sort(key=lambda item: (not item['recommended'],
                                      item['ip'] == 'No IPv4 address',
                                      item['description'].casefold()))
@@ -107,6 +110,7 @@ class InterfacePicker:
     """
 
     def __init__(self, parent, force=False):
+        self.cancelled = False
         self.result = None
         self._interfaces = _enumerate_interfaces()
 
@@ -227,5 +231,10 @@ class InterfacePicker:
                       corner_radius=6, border_width=0,
                       width=110).pack(side="left", padx=5)
 
-        win.protocol("WM_DELETE_WINDOW", _confirm)
+        def _cancel():
+            self.cancelled = True
+            win.destroy()
+
+        win.protocol("WM_DELETE_WINDOW", _cancel)
+        win.bind("<Escape>", lambda event: _cancel())
         parent.wait_window(win)

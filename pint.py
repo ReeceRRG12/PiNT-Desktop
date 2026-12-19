@@ -16,6 +16,8 @@ from gui.mdns_tab     import MdnsTab
 from gui.ip_tab       import IpTab
 from gui.export_tab   import ExportTab
 from gui.monitor_tab  import MonitorTab
+from gui.flow_tab import FlowTab
+from network.flow_path import Attachment
 from gui.settings_tab import SettingsTab
 from gui.arp_tab      import ArpTab
 from gui.portscan_tab import PortScanTab
@@ -27,6 +29,9 @@ class AppState:
         self.selected_iface = selected_iface
         self.session        = session
         self.settings       = AppSettings()
+        self.attachment = Attachment()
+        self.adapter_generation = 0
+        self.flow_busy = False
 
 
 def _base_path():
@@ -62,6 +67,7 @@ class PiNTApp:
         "port": "Identify switch port", "mdns": "Discover services",
         "arp": "Find network devices", "ip": "IP & DHCP details",
         "monitor": "Monitor connection", "portscan": "Scan TCP ports",
+        "flow": "PiNT Flow",
         "snmp": "Query SNMP", "export": "Session & export",
         "settings": "Settings", "about": "About PiNT",
     }
@@ -91,6 +97,7 @@ class PiNTApp:
             "mdns":     _load_icon("mDNS.png"),
             "ip":       _load_icon("IP_Info.png"),
             "monitor":  _load_icon("Monitor.png"),
+            "flow":     _load_icon("Monitor.png"),
             "export":   _load_icon("Export.png"),
             "settings": _load_icon("settings.png"),
             "about":    _load_icon("About.png"),
@@ -110,6 +117,9 @@ class PiNTApp:
             lambda: root.after(0, self._export_tab.refresh))
 
         self._navigate("port")
+        self.root.protocol("WM_DELETE_WINDOW", self._close)
+        if sys.platform == "darwin":
+            self.root.createcommand("tk::mac::Quit", self._close)
 
     # ── Sidebar ───────────────────────────────────────────────────────────────
 
@@ -135,6 +145,7 @@ class PiNTApp:
         groups = [
             ("DISCOVER", [("port", "Port ID"), ("mdns", "mDNS / Bonjour"), ("arp", "ARP Scanner")]),
             ("DIAGNOSE", [("ip", "IP & DHCP"), ("monitor", "Monitor"),
+                          ("flow", "PiNT Flow"),
                           ("portscan", "Port Scanner"), ("snmp", "SNMP Query")]),
             ("SESSION", [("export", "Export results")]),
         ]
@@ -221,6 +232,10 @@ class PiNTApp:
 
         header = ctk.CTkFrame(content, fg_color="transparent", corner_radius=0)
         header.pack(fill="x", padx=24, pady=(22, 18))
+        self._flow_indicator = ctk.CTkButton(
+            content, text="", command=self._return_to_flow, height=28,
+            fg_color=theme.NAV_ACTIVE, text_color=theme.ACCENT,
+            hover_color=theme.PANEL_HOVER, font=theme.font(12, "bold"))
         self._build_adapter_bar(header)
         title = ctk.CTkFrame(header, fg_color="transparent")
         title.pack(side="left", fill="both", expand=True)
@@ -231,6 +246,7 @@ class PiNTApp:
         self._page_title.pack(fill="x", pady=(4, 0))
         ctk.CTkFrame(content, fg_color=theme.DIVIDER, height=1, corner_radius=0).pack(fill="x", padx=24)
         body = tk.Frame(content, bg=theme.BG)
+        self._body = body
         body.pack(fill="both", expand=True, padx=6, pady=(0, 12))
 
         def _panel(key):
@@ -239,13 +255,19 @@ class PiNTApp:
             self._panels[key] = f
             return f
 
-        PortTab(_panel("port"), self.root, self._state)
-        MdnsTab(_panel("mdns"), self.root, self._state)
-        IpTab(_panel("ip"), self.root, self._state)
+        port = PortTab(_panel("port"), self.root, self._state)
+        mdns = MdnsTab(_panel("mdns"), self.root, self._state)
+        ip = IpTab(_panel("ip"), self.root, self._state)
         self._monitor_tab = MonitorTab(_panel("monitor"), self.root, self._state)
         self._arp_tab = ArpTab(_panel("arp"), self.root, self._state)
-        PortScanTab(_panel("portscan"), self.root, self._state)
-        SnmpTab(_panel("snmp"), self.root, self._state)
+        scan = PortScanTab(_panel("portscan"), self.root, self._state)
+        snmp = SnmpTab(_panel("snmp"), self.root, self._state)
+        other_tools = (port.scan_btn, mdns.scan_btn, ip.scan_btn, self._arp_tab._scan_btn,
+                       scan._scan_btn, snmp._query_btn)
+        self._flow_tab = FlowTab(
+            _panel("flow"), self.root, self._state, self._flow_status,
+            lambda: any(btn.cget("state") == "disabled" for btn in other_tools),
+            lambda: self._navigate("export"))
         self._export_tab = ExportTab(_panel("export"), self.root, self._state)
         SettingsTab(_panel("settings"), self.root, self._state)
         self._build_about_panel(_panel("about"))
@@ -320,14 +342,41 @@ class PiNTApp:
         self._active_panel = key
         self._page_title.configure(text=self.PAGE_TITLES[key])
         self.root.title(f"PiNT — {self.PAGE_TITLES[key]}")
+        if key == "flow":
+            self._panels["flow"].place(relwidth=1, relheight=1)
+            self._flow_tab.on_show()
+        else:
+            self._panels["flow"].place_forget()
         self._panels[key].tkraise()
+        self._flow_status()
+
+    def _flow_status(self):
+        if self._state.flow_busy and self._active_panel != "flow":
+            self._flow_indicator.configure(text=self._flow_tab.indicator + "    ·    Return to PiNT Flow")
+            if not self._flow_indicator.winfo_manager():
+                self._flow_indicator.pack(before=self._body, fill="x", padx=24, pady=(5, 0))
+        else:
+            self._flow_indicator.pack_forget()
+
+    def _return_to_flow(self):
+        self._navigate("flow")
+        self._flow_tab.show_active()
+
+    def _close(self):
+        self._flow_tab.shutdown()
+        self.root.destroy()
 
     def _change_interface(self):
         picker = InterfacePicker(self.root, force=True)
+        if getattr(picker, "cancelled", False):
+            return
         previous = self._state.selected_iface
         self._state.selected_iface = picker.result
         self._iface_label.configure(text=get_iface_display(self._state.selected_iface))
         if previous != picker.result:
+            if hasattr(self, "_flow_tab"):
+                self._state.adapter_generation += 1
+                self._flow_tab.on_interface_changed()
             self._monitor_tab._stop()
             self._arp_tab.on_interface_changed()
 
@@ -343,7 +392,7 @@ def check_npcap(parent):
         return True
     if mb.askyesno("Packet capture setup", parent=parent,
                     message="Port ID, ARP and mDNS capture need Npcap. "
-                            "You can still use TCP and SNMP tools without it.\n\n"
+                            "PiNT Flow, TCP and SNMP tools work without it.\n\n"
                             "Open the official Npcap download page? "
                             "Restart PiNT after installing it."):
         webbrowser.open("https://npcap.com/#download")
@@ -359,4 +408,7 @@ if __name__ == "__main__":
     if sys.platform == "win32":
         check_npcap(root)
     app = PiNTApp(root)
-    root.mainloop()
+    try:
+        root.mainloop()
+    finally:
+        app._flow_tab.stop_workers()

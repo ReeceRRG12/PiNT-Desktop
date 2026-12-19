@@ -16,7 +16,7 @@ import updater
 PACKAGE = b"offline fixture" * 65536
 SHA256 = hashlib.sha256(PACKAGE).hexdigest()
 BASE = "https://github.com/ReeceRRG12/PiNT-Desktop/releases/download"
-MAJOR, MINOR, _ = map(int, updater.APP_VERSION.split("."))
+MAJOR, MINOR, _ = map(int, updater.APP_VERSION.partition("-")[0].split("."))
 NEWER = f"{MAJOR}.{MINOR + 10}.0"
 
 
@@ -51,6 +51,13 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(result.size, len(PACKAGE))
                 self.assertEqual(result.sha256, SHA256)
 
+    @patch.object(updater, "APP_VERSION", "1.8.0-beta.1")
+    def test_beta_can_upgrade_to_matching_stable_without_downgrading(self):
+        self.assertIsNone(updater.parse_release(release_data("1.7.1"), "win32", "AMD64"))
+        result = updater.parse_release(release_data("1.8.0"), "win32", "AMD64")
+        self.assertEqual(result.version, "1.8.0")
+
+    @patch.object(updater, "APP_VERSION", "1.8.0")
     def test_equal_and_older_releases_are_ignored(self):
         for version in (updater.APP_VERSION, "1.6.0"):
             self.assertIsNone(updater.parse_release(release_data(version), "win32", "AMD64"))
@@ -125,12 +132,17 @@ class PackagingTests(unittest.TestCase):
         windows = (root / "version_info.txt").read_text(encoding="utf-8")
         mac = (root / "pint-macos.spec").read_text(encoding="utf-8")
         version = updater.APP_VERSION
+        base, _, beta = version.partition("-beta.")
+        build = int(beta or 0)
         for name in ("filevers", "prodvers"):
-            self.assertIn(f"{name}=({version.replace('.', ', ')}, 0)", windows)
-        self.assertIn(f"u'{version}.0'", windows)
+            self.assertIn(f"{name}=({base.replace('.', ', ')}, {build})", windows)
+        self.assertIn(f"u'{base}.{build}'", windows)
         self.assertIn(f"u'{version}'", windows)
-        for name in ("CFBundleShortVersionString", "CFBundleVersion"):
-            self.assertIn(f"'{name}': '{version}'", mac)
+        bundle = base + (f"b{build}" if beta else "")
+        self.assertIn(f"'CFBundleShortVersionString': '{base}'", mac)
+        self.assertIn(f"'CFBundleVersion': '{bundle}'", mac)
+        self.assertIn(f"PiNT Desktop {version}", mac)
+        self.assertIn("flags=0x2" if beta else "flags=0x0", windows)
 
 
 class DownloadTests(unittest.TestCase):

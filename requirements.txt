@@ -8,3 +8,6 @@ scapy>=2.5.0
 psutil>=5.9.0
 openpyxl>=3.0.0
 pyinstaller>=6.0.0
+
+# Offline validation of the pinned PiNT Flow run contract
+jsonschema>=4.17.3,<5

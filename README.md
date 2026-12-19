@@ -1,7 +1,7 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-1.7.1-blue)
+![Source version](https://img.shields.io/badge/source-1.8.0--beta.1-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
@@ -19,6 +19,7 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **Network adapter picker:** detects all interfaces on launch, lets you choose the right one with a recommended highlight; remembers selection for the session
 - **Quick Launch buttons:** once a management IP is found, SSH via macOS Terminal or Windows PuTTY/OpenSSH, optional Telnet clients, and HTTP/HTTPS in your browser
 - **Port Monitor tab:** displays negotiated link speed and duplex; tracks dropped and errored packets since monitoring started for basic cable-test feedback
+- **[PiNT Flow](docs/flow/README.md)** in Desktop 1.8 Beta 1 runs an authorised upload and download, checks the selected adapter and can host a five-minute iPerf3 server. Live tests require a trusted local iPerf3 executable. Offline results, ticket copy and workbook export work without it.
 - **mDNS / Bonjour browser:** discovers devices broadcasting on the local network
 - **Simple / Full view toggle:** clean view for quick reference, full view for Bonjour gateway config
 - **mDNS address resolution:** prefers advertised SRV-target A/AAAA records, using the packet source as a fallback; proxy responses retain the service device address
@@ -39,6 +40,10 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 ---
 
 ## 📦 Download
+
+**Optional preview** · [PiNT Desktop 1.8.0 Beta 1](https://github.com/ReeceRRG12/PiNT-Desktop/releases/tag/v1.8.0-beta.1) includes PiNT Flow.
+Download the beta manually. The in-app updater offers stable releases only.
+See the [field guide](docs/flow/README.md) for iPerf3 setup and testing limits.
 
 Visit **[pinetworktools.com](https://pinetworktools.com)** for more info, screenshots and feature overview.
 
@@ -164,6 +169,8 @@ python -m unittest discover -s tests -v
 
 Tests use packet fixtures, mocked sockets and simulated GitHub responses.
 They do not scan your network or download releases.
+The [Flow field guide and handover](docs/flow/README.md) includes the optional
+loopback checks, supported formats and remaining physical tests.
 
 Build on the target operating system:
 
@@ -244,6 +251,7 @@ PiNT-Desktop/
     ├── mdns_tab.py           # mDNS browser tab
     ├── ip_tab.py             # IP Info & DHCP tab
     ├── monitor_tab.py        # Port Monitor tab (link speed, packet drops)
+    ├── flow_tab.py           # PiNT Flow client, temporary server and results
     ├── arp_tab.py            # ARP Scanner tab
     ├── portscan_tab.py       # Port Scanner tab
     ├── snmp_tab.py           # SNMP Query tab
@@ -275,6 +283,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| v1.8.0-beta.1 | Optional PiNT Flow client, temporary server and session exports |
 | **v1.7.1** | Updated app icon and About artwork |
 | **v1.7.0** | In-app stable release checks and verified downloads |
 | v1.6.0 | SNMP response validation, mDNS adapter selection, monitor lifecycle, CSV export and scan failure fixes; 16 new regression tests |

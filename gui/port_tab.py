@@ -4,6 +4,7 @@ import webbrowser
 import customtkinter as ctk
 from gui import theme, widgets
 from gui.desktop import launch_terminal, management_address
+from network.flow_path import snapshot
 
 
 class PortTab:
@@ -89,6 +90,10 @@ class PortTab:
     # ── Scan logic ────────────────────────────────────────────────────────────
 
     def start_scan(self):
+        self._state.attachment.clear()
+        self._scan_generation = self._state.adapter_generation
+        self._session_generation = self._state.session.generation
+        self._scan_iface = self._state.selected_iface
         timeout = self._state.settings.port_timeout
         self.scan_btn.configure(state="disabled")
         self.status.configure(
@@ -118,10 +123,16 @@ class PortTab:
         self.scan_btn.configure(state="normal")
 
     def _handle_result(self, device):
-        self._root.after(0, self._update_ui, device)
+        observation = snapshot(self._scan_iface)
+        self._root.after(0, self._update_ui, device, observation)
 
-    def _update_ui(self, device):
+    def _update_ui(self, device, observation):
         self._progress.stop()
+        if (self._scan_generation != self._state.adapter_generation or
+                self._session_generation != self._state.session.generation):
+            self.status.configure(text="Previous capture discarded. Identify the port again.")
+            self.scan_btn.configure(state="normal")
+            return
 
         if device:
             protocol     = device.get('protocol', 'Unknown')
@@ -146,7 +157,9 @@ class PortTab:
             self._help.configure(text="Connection saved to this session. Open Export to save your findings.", text_color=theme.FG_DIM)
             self.status.configure(
                 text=f"✅ Switch detected via {protocol}!", text_color=proto_colour)
-            self._state.session.add_port_scan(device)
+            self._state.attachment.record(observation, device)
+            self._state.session.add_port_scan(device, adapter=observation.name,
+                                              observed_at=observation.utc)
 
             if self._mgmt_ip():
                 self._ql_frame.pack(before=self._btn_frame, pady=(0, 4))

@@ -1,0 +1,127 @@
+"""No traffic. Simulated route, capture and in-flight adapter changes."""
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+import unittest
+from uuid import uuid4
+
+from gui.flow_tab import FlowTab
+from network import flow_engine as engine, flow_path as path
+from network.flow_records import Leg, Run
+from network.flow_jobs import Job, Plan, Review, prepare
+from pint import PiNTApp
+
+LINK = path.Snapshot("en4", ("192.0.2.10",), True, 1000, "Full", "001122334455")
+SOURCE = LINK.addresses[0]
+TARGET = "192.0.2.5"
+BINARY = engine.Engine("/local/iperf3", "3.22", False, frozenset("-c -4 -J -t -B -R -p -s".split()))
+PLAN = Plan(TARGET, 5201, SOURCE)
+
+
+class JobTests(unittest.TestCase):
+    def setUp(self):
+        self.fresh_link = replace(LINK, utc=path.Snapshot().utc)
+        self.attach = path.Attachment()
+        self.job = Job(BINARY, "en4", self.attach, Mock())
+        self.endpoint = str(uuid4())
+        self.review = Review(PLAN, LINK, TARGET, SOURCE)
+        self.snapshot = self.enterContext(patch.object(path, "snapshot", return_value=LINK))
+        self.route = self.enterContext(patch.object(path, "route", return_value=SOURCE))
+        self.launch = self.enterContext(patch.object(engine, "run", return_value=engine.Outcome("completed")))
+        self.enterContext(patch("network.flow_jobs.parse_leg", side_effect=lambda _, direction:
+                                Leg(direction=direction, protocol="TCP", local=SOURCE, remote=TARGET)))
+
+    def test_preparation_pins_candidates_without_probe_or_fallback(self):
+        with patch.object(path, "resolve", return_value=[TARGET, "192.0.2.6", "::1"]):
+            options = prepare(BINARY, "en4", PLAN)
+            self.assertEqual([r.destination for r in options], [TARGET, "192.0.2.6"])
+            with self.assertRaises(ValueError):
+                prepare(BINARY, "en4", replace(PLAN, source="192.0.2.3"))
+        self.launch.assert_not_called()
+
+    def test_mismatch_requires_explicit_route_and_loses_port_association(self):
+        self.attach.record(self.fresh_link, dict(name="Switch", protocol="LLDP", port="1"))
+        self.route.return_value = "192.0.2.20"
+        review, = prepare(BINARY, "en4", PLAN)
+        self.assertIn("differs", review.warning())
+        self.job.client(review, self.endpoint)
+        self.launch.assert_not_called()
+        review, = prepare(BINARY, "en4", replace(PLAN, source=""))
+        job = Job(BINARY, "en4", self.attach, Mock())
+        result = job.client(review, self.endpoint)
+        self.assertEqual(result.status, "completed")
+        self.assertNotIn("-B", self.launch.call_args.args[0])
+        for leg in result.legs:
+            self.assertFalse(leg.context["verified"])
+            self.assertNotIn("switch", leg.context)
+
+    def test_previously_verified_leg_survives_cable_loss_between_legs(self):
+        self.attach.record(self.fresh_link, dict(name="Switch", protocol="LLDP", port="1"))
+        down = replace(LINK, up=False, addresses=())
+        self.snapshot.side_effect = [LINK, LINK, down, down]
+        result = self.job.client(self.review, self.endpoint)
+        self.assertEqual(result.status, "partial")
+        self.assertEqual(result.legs[0].context["switch"], "Switch")
+        self.assertTrue(result.legs[1].context["link_changed"])
+        self.assertNotIn("switch", result.legs[1].context)
+        self.launch.assert_called_once()
+
+    def test_route_changes_during_first_leg_suppress_second(self):
+        self.route.side_effect = [SOURCE, "192.0.2.20"]
+        result = self.job.client(self.review, self.endpoint)
+        self.assertEqual(result.status, "partial")
+        self.assertTrue(result.legs[0].context["link_changed"])
+        self.assertFalse(result.legs[0].context["verified"])
+        self.launch.assert_called_once()
+
+    def test_server_loss_or_hardware_replacement_stops_owned_job(self):
+        for after in (replace(LINK, addresses=()), replace(LINK, mac="001122334466")):
+            job = Job(BINARY, "en4", self.attach, Mock())
+            self.snapshot.return_value = after
+            tick = Mock()
+            tick.wait.side_effect = [False, True]
+            job._watch(tick, LINK, SOURCE, None)
+            self.assertTrue(job.stop.is_set())
+        self.snapshot.return_value = replace(LINK, addresses=())
+        with self.assertRaises(ValueError):
+            self.job.serve(SOURCE, 5201, False)
+        self.launch.assert_not_called()
+
+
+class CallbackTests(unittest.TestCase):
+    def test_hidden_or_busy_start_cannot_launch(self):
+        tab = FlowTab.__new__(FlowTab)
+        tab.state = SimpleNamespace(flow_busy=False)
+        tab._parent = Mock()
+        tab._new_job = Mock()
+        tab._parent.winfo_ismapped.return_value = False
+        tab._begin()
+        tab._parent.winfo_ismapped.return_value = True
+        tab.state.flow_busy = True
+        tab._begin()
+        tab._new_job.assert_not_called()
+
+    def test_same_cancelled_and_changed_picker(self):
+        app = PiNTApp.__new__(PiNTApp)
+        app.root = app._iface_label = Mock()
+        app._state = SimpleNamespace(selected_iface="en4", adapter_generation=0)
+        app._flow_tab, app._monitor_tab, app._arp_tab = Mock(), Mock(), Mock()
+        with patch("pint.get_iface_display"), patch("pint.InterfacePicker") as picker:
+            for result, cancelled in ((None, True), ("en4", False), ("en3", False)):
+                picker.return_value = SimpleNamespace(result=result, cancelled=cancelled)
+                app._change_interface()
+        app._flow_tab.on_interface_changed.assert_called_once()
+        app._monitor_tab._stop.assert_called_once()
+        app._arp_tab.on_interface_changed.assert_called_once()
+        self.assertEqual(app._state.adapter_generation, 1)
+
+    def test_clear_during_job_rejects_stale_card_and_terminal_update(self):
+        tab = FlowTab.__new__(FlowTab)
+        tab._epoch, tab._job_epoch, tab._generation = 2, 1, 5
+        tab._pending, tab._job, tab.state, tab.session = "client", Mock(), Mock(), Mock()
+        tab._controls = tab._indicator = tab._say = Mock()
+        tab._progress = {}
+        tab._update_job("leg", Leg())
+        tab._finished("done", Run())
+        tab.session.add_flow.assert_not_called()
+        self.assertEqual(tab._generation, 6)

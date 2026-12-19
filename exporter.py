@@ -239,13 +239,25 @@ def csv_text(value):
 def export_xlsx(session, filepath):
     """
     Export the full session to an .xlsx file.
-    Always creates all three sheets regardless of what data is present.
+    Keep the three original sheets, adding Flow only for sessions with results.
     """
     wb = Workbook()
 
     _build_port_sheet(wb, session.port_scans)
     _build_ip_sheet(wb, session.ip_snapshots)
     _build_mdns_sheet(wb, session.mdns_scans)
+    if getattr(session, "flow_runs", None):
+        from network.flow_exchange import rows
+        flow = wb.create_sheet("PiNT Flow")
+        flow.sheet_view.showGridLines = False
+        _tab_colour(flow, "62D6C7")
+        values = iter(rows(session.flow_runs))
+        _apply_header_row(flow, 1, next(values))
+        for index, row in enumerate(values, 2):
+            _apply_data_row(flow, index, row)
+        _autofit_columns(flow)
+        flow.auto_filter.ref = flow.dimensions
+        _freeze(flow, "B2")
 
     # Cover metadata in the Port Scans sheet
     ws = wb["Port Scans"]

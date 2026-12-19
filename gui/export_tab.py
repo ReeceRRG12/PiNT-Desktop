@@ -20,10 +20,8 @@ class ExportTab:
     def _build(self, parent):
         widgets.description(
             parent,
-            "Accumulates results from all tabs during your session and exports them "
-            "to a formatted Excel file.\n\n"
-            "Run scans across multiple ports to build up a full picture before "
-            "exporting — ideal for switch audits.")
+            "Export this session to Excel, including PiNT Flow results. The workbook "
+            "contains identifiers. For a redacted Flow CSV, open PiNT Flow → Results.")
 
         header = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
         header.pack(fill="x", padx=10, pady=(0, 5))
@@ -48,7 +46,7 @@ class ExportTab:
         btn_frame.pack(fill="x", padx=10, pady=(0, 10))
 
         self._export_btn = widgets.primary_button(
-            btn_frame, "Export XLS", self._do_export,
+            btn_frame, "Export XLSX", self._do_export,
             width=120, font=theme.font(11, "bold"), state="disabled")
         self._export_btn.pack(side="left", padx=(0, 5))
 
@@ -84,6 +82,11 @@ class ExportTab:
             self._tree.insert("", "end",
                                values=(entry["timestamp"], "mDNS Scan", summary))
 
+        for run in session.flow_runs:
+            origin = "SIMULATED" if run.native.get("source") == "simulated" else run.origin
+            summary = f"{origin} · {run.status} · {run.target or run.id[:8]}"
+            self._tree.insert("", "end", values=(run.started, "PiNT Flow", summary))
+
         total = session.total_entries()
         if total == 0:
             self._status.configure(text="No data in session yet", text_color=theme.FG_DIM)
@@ -99,6 +102,9 @@ class ExportTab:
             if session.mdns_scans:
                 n = len(session.mdns_scans)
                 parts.append(f"{n} mDNS scan{'s' if n != 1 else ''}")
+            if session.flow_runs:
+                n = len(session.flow_runs)
+                parts.append(f"{n} Flow record{'s' if n != 1 else ''}")
             self._status.configure(
                 text="Session: " + ", ".join(parts), text_color=theme.ACCENT)
             self._export_btn.configure(state="normal")
@@ -131,9 +137,10 @@ class ExportTab:
     def _clear_session(self):
         import tkinter.messagebox as mb
         session = self._state.session
-        if not session.has_data():
+        if not session.has_data() and not self._state.flow_busy:
             return
         if mb.askyesno("Clear Session",
-                        "This will remove all accumulated scan results.\n\nAre you sure?"):
+                        "Clear all session results and stop any active PiNT Flow test "
+                        "or server? Its unfinished result will be discarded."):
             session.clear()
             self._result_label.configure(text="")

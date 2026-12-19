@@ -8,6 +8,8 @@ a = Analysis(
     ['pint.py'],
     pathex=[], binaries=[],
     datas=[('logo.png', '.'), ('PiNT_InAppLogo.png', '.'), ('icons', 'icons'),
+           ('network/flow_contract/run-v1.schema.json', 'network/flow_contract'),
+           ('network/flow_contract/LICENSE', 'network/flow_contract'),
            *collect_data_files('customtkinter')],
     hiddenimports=[*collect_submodules('gui'), *collect_submodules('network'),
                    'PIL._tkinter_finder', 'psutil'],
@@ -26,9 +28,9 @@ app = BUNDLE(
     coll, name='PiNT.app', icon='logo.png', bundle_identifier='com.pinetworktools.pint',
     info_plist={
         'CFBundleDisplayName': 'PiNT',
-        'CFBundleShortVersionString': '1.7.1',
-        'CFBundleVersion': '1.7.1',
-        'CFBundleGetInfoString': 'PiNT Desktop 1.7.1',
+        'CFBundleShortVersionString': '1.8.0',
+        'CFBundleVersion': '1.8.0b1',
+        'CFBundleGetInfoString': 'PiNT Desktop 1.8.0-beta.1',
         'NSHighResolutionCapable': True,
         'NSLocalNetworkUsageDescription':
             'PiNT discovers switches and devices on the network you select.',

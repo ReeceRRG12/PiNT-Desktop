@@ -11,6 +11,9 @@ class SessionManager:
         self.port_scans  = []   # LLDP/CDP results
         self.ip_snapshots = []  # IP Info results
         self.mdns_scans  = []   # mDNS results
+        self.flow_runs = []
+        self.generation = 0
+        self._native_bytes = 0
         self._listeners  = []   # UI callbacks to notify on change
 
     # ── Registration ─────────────────────────────────────────
@@ -28,7 +31,7 @@ class SessionManager:
 
     # ── Adding results ────────────────────────────────────────
 
-    def add_port_scan(self, device: dict):
+    def add_port_scan(self, device: dict, *, adapter="", observed_at=""):
         """Log an LLDP/CDP scan result."""
         entry = {
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -38,6 +41,8 @@ class SessionManager:
             "model":     device.get("description", device.get("model", "Unknown")),
             "ip":        device.get("ip", "Unknown"),
             "vlan":      device.get("vlan", "Unknown"),
+            "adapter": adapter,
+            "observed_at": observed_at,
         }
         self.port_scans.append(entry)
         self._notify()
@@ -74,15 +79,48 @@ class SessionManager:
         self.mdns_scans.append(entry)
         self._notify()
 
+    def add_flow(self, runs, generation):
+        """Commit a complete import or one job, atomically on the UI thread."""
+        import json
+        from network.flow_exchange import MAX_RUNS
+        if generation != self.generation:
+            return False
+        ids = {run.id for run in self.flow_runs}
+        for run in runs:
+            if run.id in ids:
+                raise ValueError("Duplicate Flow ID. The session has not changed.")
+            ids.add(run.id)
+        size = sum(len(json.dumps(run.native, ensure_ascii=False).encode())
+                   for run in runs if run.native)
+        if len(ids) > MAX_RUNS or size + self._native_bytes > 32 << 20:
+            raise ValueError("Flow session full. Export and clear before adding results.")
+        self._native_bytes += size
+        self.flow_runs.extend(runs)
+        # Keep the most recent 16 MiB of complete raw legs without losing metrics.
+        remaining = 16 << 20
+        for run in reversed(self.flow_runs):
+            for leg in reversed(run.legs):
+                if leg.raw:
+                    remaining -= len(leg.raw.encode())
+                    if remaining < 0:
+                        leg.raw = ""
+                        leg.warnings.append("Original output removed at the session memory limit.")
+        self._notify()
+        return True
+
     # ── Queries ───────────────────────────────────────────────
 
     def total_entries(self):
-        return len(self.port_scans) + len(self.ip_snapshots) + len(self.mdns_scans)
+        return (len(self.port_scans) + len(self.ip_snapshots) + len(self.mdns_scans)
+                + len(self.flow_runs))
 
     def has_data(self):
         return self.total_entries() > 0
 
     def clear(self):
+        self.generation += 1
+        self.flow_runs.clear()
+        self._native_bytes = 0
         self.port_scans.clear()
         self.ip_snapshots.clear()
         self.mdns_scans.clear()
