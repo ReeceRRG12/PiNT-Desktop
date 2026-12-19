@@ -1,5 +1,5 @@
 # Pi Network Tools - PiNT Desktop 🍺  
-(formally PiNT-Portable & Port Identifier) 
+Formerly PiNT-Portable and Port Identifier.
 
 ![Source version](https://img.shields.io/badge/source-1.7.1-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
@@ -33,7 +33,7 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **Readable desktop UI:** grouped navigation, clear result cards, sortable tables, brighter labels, and window sizing that respects display height and native DPI
 - **Capture setup guidance:** opens the official Npcap download page when needed on Windows
 - **Saved preferences:** scan timeouts and monitor interval persist across launches
-- **Software updates** in About let you check for stable releases and download a verified package for your device.
+- **Software updates** in About check for stable releases and download a verified package for your device. See [Updating PiNT](#updating-pint) for the one-off manual update.
 - **Desktop bundles:** Windows `.exe` and macOS `.app`; Python is included
 
 ---
@@ -42,7 +42,7 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 
 Visit **[pinetworktools.com](https://pinetworktools.com)** for more info, screenshots and feature overview.
 
-Download the [latest stable release of PiNT Desktop](https://github.com/ReeceRRG12/PiNT-Portable/releases/latest).
+Download the [latest stable release of PiNT Desktop](https://github.com/ReeceRRG12/PiNT-Desktop/releases/latest).
 Choose the file ending in the suffix for your device.
 
 - Windows x64 uses `-windows-x64.exe`
@@ -50,13 +50,18 @@ Choose the file ending in the suffix for your device.
 - Mac with Intel uses `-macos-x64.zip`
 
 No Python installation is required. Extract the Mac ZIP to access `PiNT.app`.
-You can also download [v1.6.0](https://github.com/ReeceRRG12/PiNT-Portable/releases/tag/v1.6.0).
+You can also download [v1.6.0](https://github.com/ReeceRRG12/PiNT-Desktop/releases/tag/v1.6.0).
 The `stable` branch tracks the published stable source.
 
 ### Updating PiNT
 
-[PiNT 1.7.1](docs/release-notes-1.7.1.md) refreshes the app icon and About artwork.
-If you use 1.6.0 or earlier, install the latest release manually once to get in-app updates.
+**Using 1.7.1 or earlier?** When a version newer than 1.7.1 is available,
+[download it from GitHub](https://github.com/ReeceRRG12/PiNT-Desktop/releases/latest)
+and install it manually once. Versions 1.7.0 and 1.7.1 check the old repository
+address and cannot follow the redirect. Earlier versions have no in-app updater.
+You can keep using your current version in the meantime.
+
+After that manual update, use the in-app controls for future releases.
 
 1. In **About PiNT**, choose **Check for updates**. PiNT checks the latest
    stable GitHub release in the background and shows the release notes if a
@@ -192,7 +197,7 @@ and remaining acceptance checks.
 ## 🗂️ Project Structure
 
 ```
-PiNT-Portable/
+PiNT-Desktop/
 ├── pint.py               # Main application entry point & orchestrator
 ├── pint.spec             # Windows PyInstaller build spec
 ├── pint-macos.spec       # macOS app build spec

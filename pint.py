@@ -7,7 +7,7 @@ import customtkinter as ctk
 
 from session import SessionManager
 from app_settings import AppSettings
-from updater import APP_VERSION
+from updater import APP_VERSION, REPOSITORY
 from gui import theme
 from gui.updates import UpdateControl
 from gui.interface_picker import InterfacePicker, get_iface_display
@@ -295,7 +295,7 @@ class PiNTApp:
 
         for text, url in [
             ("reece@pinetworktools.com",            "mailto:reece@pinetworktools.com"),
-            ("github.com/ReeceRRG12/PiNT-Portable", "https://github.com/ReeceRRG12/PiNT-Portable"),
+            (f"github.com/{REPOSITORY}", f"https://github.com/{REPOSITORY}"),
         ]:
             lbl = ctk.CTkLabel(frame, text=text,
                                fg_color="transparent", text_color=theme.ACCENT,

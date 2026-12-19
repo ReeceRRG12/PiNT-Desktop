@@ -20,8 +20,8 @@ import certifi
 
 
 APP_VERSION = "1.7.1"
-_REPO = "ReeceRRG12/PiNT-Portable"
-_LATEST = f"https://api.github.com/repos/{_REPO}/releases/latest"
+REPOSITORY = "ReeceRRG12/PiNT-Desktop"
+_LATEST = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 _MAX_JSON = 1024 * 1024
 _MAX_PACKAGE = 256 * 1024 * 1024
 _NUMBER = r"(?:0|[1-9][0-9]{0,8})"
@@ -68,7 +68,7 @@ def parse_release(data, system, machine):
     if not suffix:
         raise UpdateError("No PiNT update package supports this platform.")
     filename = f"PiNT-{version}-{suffix}"
-    url = f"https://github.com/{_REPO}/releases/download/{tag}/{filename}"
+    url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/{filename}"
     assets = data.get("assets")
     if not isinstance(assets, list):
         raise UpdateError("GitHub did not return the release packages.")

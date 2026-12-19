@@ -15,7 +15,7 @@ import updater
 
 PACKAGE = b"offline fixture" * 65536
 SHA256 = hashlib.sha256(PACKAGE).hexdigest()
-BASE = "https://github.com/ReeceRRG12/PiNT-Portable/releases/download"
+BASE = "https://github.com/ReeceRRG12/PiNT-Desktop/releases/download"
 MAJOR, MINOR, _ = map(int, updater.APP_VERSION.split("."))
 NEWER = f"{MAJOR}.{MINOR + 10}.0"
 
@@ -78,6 +78,8 @@ class ReleaseTests(unittest.TestCase):
             {"size": True}, {"size": 0}, {"size": 2**40}, {"state": "starter"},
             {"digest": None}, {"digest": "sha256:" + "x" * 64},
             {"browser_download_url": "https://github.com.example.com/download"},
+            {"browser_download_url": "https://github.com/ReeceRRG12/PiNT-Portable/"
+                                     f"releases/download/v{NEWER}/PiNT-{NEWER}-windows-x64.exe"},
             {"browser_download_url": f"{BASE}/v{NEWER}/another.exe"},
         ):
             with self.subTest(changes=changes), self.assertRaises(updater.UpdateError):
@@ -93,7 +95,7 @@ class TransportTests(unittest.TestCase):
         payload = json.dumps(release_data()).encode()
         with patch("updater._open", return_value=io.BytesIO(payload)) as fetch:
             self.assertEqual(updater.check_for_update().version, NEWER)
-        fetch.assert_called_once_with("https://api.github.com/repos/ReeceRRG12/PiNT-Portable/releases/latest")
+        fetch.assert_called_once_with("https://api.github.com/repos/ReeceRRG12/PiNT-Desktop/releases/latest")
 
     def test_unusable_release_responses(self):
         for payload in (b"{}", b"[]", b"<html>Sign in</html>", b" " * (1024 * 1024 + 1)):

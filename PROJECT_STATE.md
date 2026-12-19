@@ -1,5 +1,20 @@
 # PiNT desktop refresh
 
+## Repository rename, 19 December 2026
+
+Renamed the repository to [PiNT-Desktop](https://github.com/ReeceRRG12/PiNT-Desktop)
+and updated the shared Git remote, About link, updater and README. Repository
+ID `1227480730`, the 1.7.1 release, `v1.7.1` tag and `stable` branch are unchanged.
+The old 1.7.1 setup and download links redirect successfully in a browser.
+Keep the old repository name unused to preserve redirects.
+
+Reece accepted a one-off manual update. Versions 1.7.0 and 1.7.1 reject
+redirects from the old API address. The updated source selected all three packages
+from the new public endpoint. Local tests passed with one Windows-only skip.
+No release or website deployment was requested. For the next release, start
+from current main and include manual download guidance in the notes and on
+PiNetworkTools.com. Use the new repository address for Desktop links.
+
 ## Desktop 1.7.1 release checkpoint, 19 December 2026
 
 Reece requested publication of the reviewed artwork. [PiNT Desktop 1.7.1](https://github.com/ReeceRRG12/PiNT-Portable/releases/tag/v1.7.1)
