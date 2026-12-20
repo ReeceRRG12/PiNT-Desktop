@@ -54,13 +54,56 @@ jobs:
       - name: Build iPerf3 and verify the private Cygwin runtime and source
         run: python scripts/build_iperf.py
 
+      - name: Build EXE
+        id: exe
+        run: python -m PyInstaller --noconfirm pint.spec
+
+      - name: Check startup and the engine extracted by the packaged EXE
+        timeout-minutes: 2
+        run: python scripts/check_windows_bundle.py
+
       - name: Regression and loopback tests with the Windows iPerf3 build
+        id: tests
+        if: "!cancelled() && steps.exe.outcome == 'success'"
         run: |
           $env:PINT_TEST_IPERF3 = (Resolve-Path 'build/engine/iperf3.exe').Path
           python -m unittest discover -s tests -v
 
-      - name: Build EXE
-        run: python -m PyInstaller --noconfirm pint.spec
+      - name: Compare Windows UDP stream setup on loopback
+        if: failure() && steps.tests.outcome == 'failure'
+        timeout-minutes: 2
+        shell: python
+        run: |
+          import socket, subprocess, tempfile, time
+          from pathlib import Path
+          binary = str(Path('build/engine/iperf3.exe').resolve())
+          for streams, extra in [(1, []), (2, []), (2, ['-l','1200']), (2, ['-R'])]:
+              with socket.socket() as s:
+                  s.bind(('127.0.0.1', 0))
+                  port = s.getsockname()[1]
+              args = ['-4', '-B', '127.0.0.1', '-p', str(port), '--forceflush', '--debug']
+              with tempfile.TemporaryFile() as log:
+                  server = subprocess.Popen([binary, '-s', *args], stdout=log, stderr=log)
+                  try:
+                      time.sleep(1)
+                      print('Streams', streams, 'options', extra)
+                      client = [binary, '-c', '127.0.0.1', *args, '-t', '1', '-J', '-i', '0.25',
+                                '-u', '-P', str(streams), '-b', str(1000000 // streams), *extra]
+                      try:
+                          result = subprocess.run(client, capture_output=True, timeout=6)
+                          print('Exit', result.returncode)
+                          output = result.stdout + result.stderr
+                      except subprocess.TimeoutExpired as exc:
+                          print('Timeout')
+                          output = (exc.stdout or b'') + (exc.stderr or b'')
+                  finally:
+                      server.terminate()
+                      server.wait(timeout=5)
+                  log.seek(0)
+                  for role, data in [('Client', output), ('Server', log.read())]:
+                      markers = ('Sending Connect message', 'Connect received', 'All threads created',
+                                 'Sender threads stopped', 'Setting application pacing', 'error', 'failed')
+                      print(role, {m: data.count(m.encode()) for m in markers})
 
       - name: Prepare matching source and human-readable engine notices
         run: |
