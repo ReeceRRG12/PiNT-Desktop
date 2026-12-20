@@ -42,7 +42,6 @@ a = Analysis(
         'network.flow_exchange',
         'network.flow_group',
         'network.flow_jobs',
-        'network.flow_memory',
         'network.flow_native',
         'network.flow_path',
         'network.flow_records',

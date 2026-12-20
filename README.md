@@ -1,7 +1,7 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-1.8.0-blue)
+![Source version](https://img.shields.io/badge/source-1.8.5-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
@@ -19,7 +19,7 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **Network adapter picker:** detects all interfaces on launch, lets you choose the right one with a recommended highlight; remembers selection for the session
 - **Quick Launch buttons:** once a management IP is found, SSH via macOS Terminal or Windows PuTTY/OpenSSH, optional Telnet clients, and HTTP/HTTPS in your browser
 - **Port Monitor tab:** displays negotiated link speed and duplex; tracks dropped and errored packets since monitoring started for basic cable-test feedback
-- **[PiNT Flow](docs/flow/README.md)** in Desktop 1.8.0 includes iPerf3. Enter the server IP and port, review the selected adapter and run an upload and download. Desktop can also host a five-minute server.
+- **[PiNT Flow](docs/flow/README.md)** in Desktop 1.8.5 measures LAN upload and download speeds on the selected adapter. Choose a limited test for diagnostics or use the separate iPerf3 client and five-minute server.
 - **mDNS / Bonjour browser:** discovers devices broadcasting on the local network
 - **Simple / Full view toggle:** clean view for quick reference, full view for Bonjour gateway config
 - **mDNS address resolution:** prefers advertised SRV-target A/AAAA records, using the packet source as a fallback; proxy responses retain the service device address
@@ -56,12 +56,11 @@ The `stable` branch tracks the published stable source.
 
 ### Updating PiNT
 
-**Using 1.7.1 or earlier?** To move to 1.8.0, [download the stable release](https://github.com/ReeceRRG12/PiNT-Desktop/releases/latest)
+**Using 1.7.1 or earlier?** [Download the latest stable release](https://github.com/ReeceRRG12/PiNT-Desktop/releases/latest)
 and install it manually once. Versions 1.7.0 and 1.7.1 check the old repository
 address and cannot follow the redirect. Earlier versions have no in-app updater.
 
-**Using 1.8.0 Beta 1?** The in-app updater offers 1.8.0 once published.
-Use the same controls for future stable releases.
+**Using 1.8.0 Beta 1 or later?** The in-app updater offers newer stable releases when published.
 
 1. In **About PiNT**, choose **Check for updates**. PiNT checks the latest
    stable GitHub release in the background and shows the release notes if a
@@ -293,6 +292,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v1.8.5](docs/flow/README.md)** | Native PiNT Flow LAN speed test, limited diagnostics and offline simulation |
 | **[v1.8.0](docs/release-notes-1.8.0.md)** | PiNT Flow client, temporary server, adapter checks and session exports |
 | v1.8.0-beta.1 | First preview of PiNT Flow in Diagnose |
 | **v1.7.1** | Updated app icon and About artwork |

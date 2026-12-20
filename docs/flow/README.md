@@ -1,6 +1,6 @@
 # PiNT Flow in Desktop
 
-Field guide for the development version after Desktop **1.8.0**. Open **Diagnose → PiNT Flow**, or press **Command-Shift-F** on macOS or **Ctrl-Shift-F** on Windows. The native client opens first. The published 1.8.0 builds predate this client.
+Field guide for **PiNT Desktop 1.8.5**. Open **Diagnose → PiNT Flow**, or press **Command-Shift-F** on macOS or **Ctrl-Shift-F** on Windows. The native client opens first. The published 1.8.0 builds predate this client.
 
 ## LAN speed test
 

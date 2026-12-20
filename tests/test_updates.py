@@ -64,8 +64,12 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(result.filename, f"PiNT-1.8.0-{suffix}")
 
     @patch.object(updater, "APP_VERSION", "1.8.0")
+    def test_stable_desktop_accepts_a_newer_patch(self):
+        result = updater.parse_release(release_data("1.8.5"), "win32", "AMD64")
+        self.assertEqual(result.filename, "PiNT-1.8.5-windows-x64.exe")
+
     def test_equal_and_older_releases_are_ignored(self):
-        for version in (updater.APP_VERSION, "1.6.0"):
+        for version in (updater.APP_VERSION, "1.8.0", "1.6.0"):
             self.assertIsNone(updater.parse_release(release_data(version), "win32", "AMD64"))
 
     def test_only_stable_releases_with_valid_tags_are_offered(self):
@@ -138,6 +142,7 @@ class PackagingTests(unittest.TestCase):
         windows = (root / "version_info.txt").read_text(encoding="utf-8")
         mac = (root / "pint-macos.spec").read_text(encoding="utf-8")
         version = updater.APP_VERSION
+        self.assertIn(f"badge/source-{version}-", (root / "README.md").read_text(encoding="utf-8"))
         base, _, beta = version.partition("-beta.")
         build = int(beta or 0)
         for name in ("filevers", "prodvers"):
