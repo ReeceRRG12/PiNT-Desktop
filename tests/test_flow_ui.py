@@ -25,6 +25,20 @@ def build_controls(tab, parent):
         tab._engine_settings(parent)  # Server Advanced
 
 
+class NavigationTests(unittest.TestCase):
+    def test_reopening_flow_keeps_the_current_page_mapped(self):
+        pages = {name: Mock() for name in ("Client", "Server", "Results")}
+        tab = SimpleNamespace(_pages=pages, _tabs={name: Mock() for name in pages},
+                              _controls=Mock())
+        FlowTab._show(tab, "Client")
+        FlowTab._show(tab, "Client")
+        pages["Client"].pack.assert_called_with(fill="both", expand=True)
+        pages["Client"].pack_forget.assert_not_called()
+        FlowTab._show(tab, "Server")
+        pages["Client"].pack_forget.assert_called_once_with()
+        pages["Server"].pack.assert_called_with(fill="both", expand=True)
+
+
 class EngineSelectionTests(unittest.TestCase):
     def setUp(self):
         self.choose = self.enterContext(patch("gui.flow_tab.filedialog.askopenfilename", return_value=LOCAL))

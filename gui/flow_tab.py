@@ -324,7 +324,9 @@ class FlowTab:
     def _show(self, name):
         self._view = name
         for key, page in self._pages.items():
-            page.pack_forget()
+            # On macOS, remapping the visible scrollable frame can leave it blank.
+            if key != name:
+                page.pack_forget()
             self._tabs[key].configure(text_color=t.ACCENT if key == name else t.FG_DIM,
                                       fg_color=t.NAV_ACTIVE if key == name else t.PANEL)
         self._pages[name].pack(fill="both", expand=True)
