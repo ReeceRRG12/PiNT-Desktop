@@ -274,15 +274,36 @@ def save_csv(path, runs, redacted=False):
         csv.writer(file).writerows(rows(runs, redacted))
 
 
+def in_memory(run):
+    return (run.engine == "PiNT Flow TCP/1" and run.native.get("source") == "simulated"
+            and run.native.get("schema") == "network.run/1")
+
+
+def display_status(run):
+    # Keep the original outcome in JSON and reports. The adjacent origin already says SIMULATED.
+    if in_memory(run) and run.status == "simulated" and run.legs:
+        return "completed"
+    return run.status
+
+
 def summary(run, redacted=False):
     """Ticket-sized evidence, keeping the two directions distinct."""
-    parts = [_origin(run, redacted), run.status]
-    if run.legs:
+    parts = [_origin(run, redacted), display_status(run)]
+    if run.native.get("schema") == "network.run/1" and run.engine == "PiNT Flow TCP/1":
+        parts.append("PiNT Flow TCP/1")
+        rate = run.native["config"].get("rate")
+        if rate and run.protocol == "TCP" and run.legs:
+            parts.append(f"{rate} Mbps requested cap")
+    elif run.legs:
         parts.append(run.protocol)
-        if run.legs[0].role == "server":
-            parts.append("server report")
+    if run.legs and run.legs[0].role == "server":
+        parts.append("server report")
     if not redacted:
-        parts.extend((run.id[:8], run.started, run.adapter, run.target))
+        parts.extend((run.id[:8], run.started))
+    if in_memory(run):
+        parts.append("in memory")
+    elif not redacted:
+        parts.extend((run.adapter, run.target))
         if run.target and run.port:
             parts[-1] = f"{run.target} port {run.port}"
     lines = [" · ".join(" ".join(p.split())[:255] for p in parts if p)]
@@ -303,7 +324,8 @@ def summary(run, redacted=False):
             parts.append(f"{leg.jitter_ms:.3f} ms jitter")
         if leg.retransmits is not None:
             parts.append(f"{leg.retransmits} TCP retransmits")
-        parts.append("path verified" if c.get("verified") else "path unverified")
+        if not in_memory(run):
+            parts.append("path verified" if c.get("verified") else "path unverified")
         if c.get("link_changed"):
             parts.append("link changed")
         elif c.get("link_up") is True and c.get("link_changed") is False:

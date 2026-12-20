@@ -154,13 +154,15 @@ python pint.py
 ```
 
 Source launches can use an installed iPerf3 or **Advanced → Choose iPerf3**.
-The packaged app selects its own [iPerf3 3.22.2](THIRD_PARTY.md) at launch.
+Source builds include the Flow 0.4 library with IP test support. In **Diagnose → PiNT Flow**, choose **Set up test** and enter the address shown by the Flow server. See the [short guide](docs/flow/README.md) for limits and offline checks.
 
 Preferences are written only when Apply Settings is pressed, to
 `~/Library/Application Support/PiNT/settings.json` on macOS or
 `%APPDATA%/PiNT/settings.json` on Windows. Scan results remain session-only.
 
 ### Test and build
+
+For the [memory-only Flow checks](docs/flow/README.md#native-client-in-memory), use `python -I -B scripts/check_flow_memory.py` in the provisioned environment. This command does not launch Desktop. The wider suite below can run loopback tests.
 
 ```sh
 python -m unittest discover -s tests -v

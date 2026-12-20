@@ -89,6 +89,7 @@ class Review:
 
 def prepare(binary, iface, plan):
     """Pin every candidate. Never probe the listener or silently change bind."""
+    engine.require_live()
     # An unbound socket can leave by a different adapter. Do not attribute
     # the picker's link or Port ID to traffic using the OS route.
     link = path.snapshot(iface) if plan.source else path.Snapshot()
@@ -172,6 +173,7 @@ class Job:
             watcher.join(timeout=1)
 
     def serve(self, source, port, one_off, timeout=300):
+        engine.require_live()
         before = path.snapshot(self.iface)
         if not source or source not in before.addresses:
             raise ValueError("Choose a specific, available address on the selected adapter.")
@@ -246,6 +248,7 @@ class Job:
         return leg
 
     def client(self, review, endpoint_id, warnings=()):
+        engine.require_live()
         plan = review.plan
         start = monotonic()
         record = Run(adapter=review.link.name, protocol=plan.protocol, target=plan.host,

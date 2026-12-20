@@ -1,16 +1,42 @@
 # PiNT Flow in Desktop
 
-Field guide for Desktop **1.8.0**, updated 20 December 2026. Open **Diagnose → PiNT Flow**, or press **Command-Shift-F** on macOS or **Ctrl-Shift-F** on Windows. The packaged app selects its bundled iPerf3 automatically.
+Field guide for the development version after Desktop **1.8.0**. Open **Diagnose → PiNT Flow**, or press **Command-Shift-F** on macOS or **Ctrl-Shift-F** on Windows. The native client opens first. The published 1.8.0 builds predate this client.
+
+## Test a Flow server
+
+1. On the other computer open **Flow → Server → IP test**. Choose the LAN address and start the server. The original 0.4 download needs updating to a build with IP test support.
+2. In Desktop select the adapter, open **Native client → Set up test**, enter the server IPv4 address and check the source. Choose **Start test**.
+3. Read upload and download in **Results**. Each direction runs for two seconds at up to 1 Mbps by default. To change the cap, set the server limit first and choose 1 to 100 Mbps within it. A capped result cannot establish maximum link speed.
+
+Use TCP 5202 on a trusted network. IP mode does not verify peer identity. Start a fresh server for each test. Desktop does not retry or switch to iPerf3 automatically. The included local wheel provides the matching native engine. Use a fresh environment if a different 0.4 build is already installed.
+
+## Offline checks
+
+**Run simulation** is a fixed example in memory. It measures no network speed.
+
+Set `PINT_FLOW_OFFLINE=1` before opening Desktop to disable iPerf3 tests, probes, route checks and listeners in Flow. The setting applies to Flow only. Other Desktop tools and the updater have their own behaviour.
+
+To check the client without opening Desktop, use the provisioned Python environment with the versions in `requirements.txt`. From the Desktop root run the following.
+
+```sh
+python -I -B scripts/check_flow_memory.py
+```
+
+The script sets the Flow offline hold and rejects audited Python socket, resolver and child process operations. It exercises the 0.4 library in memory, fictional interface metadata, headless controls, history and exports. It does not verify native extensions, physical connections, packaged permissions or window rendering. The full suite and field checks below are separate.
+
+## Import and review
+
+**Flow 0.4 files.** Import a standalone Flow 0.4 JSON result in **Results**. Choose **Native Flow JSON** to preserve the original evidence, including receiver windows, timing uncertainty and any load limits. The [offline example](../../tests/fixtures/flow-04-offline-example.json) is a simulation. Its requested cap is 1 Mbps per direction. The receiver counted 250,000 upload bytes and 248,750 download bytes. These figures describe an in-memory simulation and tell you nothing about available network capacity. Imported settings cannot start a test.
 
 [Client](client.png) · [Path review](review.png) · [Live interval](running.png) · [Server](server.png) · [Results](results.png)
 
 The screenshots show an earlier macOS source build with a loopback adapter supplied by the test harness. They predate the bundled engine and device bind display. The example runs used one second per direction. Their rates measure traffic inside the Mac.
 
-## Five minutes in the field
+## Five minutes in the field with iPerf3
 
-1. **0:00, choose the path.** Select the adapter in Desktop and press **Return** to confirm. For Wi-Fi on Mac, choose Wi-Fi and leave Ethernet connected. For a wired test, use **Port ID** for a fresh LLDP or CDP observation and **IP & DHCP** for a snapshot. Check **Monitor** for link speed, duplex and drops if needed. Let competing scans finish for a quieter baseline.
-2. **1:00, prepare the peer.** On an authorised second laptop, open **PiNT Flow → Server** and select its wired LAN address and port. Choose **Timed** in standalone PiNT Flow 0.2 or **Successive tests** in PiNT Desktop. Press **Start server** and wait for **Ready**. Alternatively, enable an authorised PiNT Hardware listener locally and read its wired test address, port and remaining time. Keep the management hotspot separate. For Wi-Fi testing put the client on the Wi-Fi under test and leave the server wired.
-3. **2:00, review.** In **PiNT Flow → Client**, enter the peer's IP or hostname and separate port, usually 5201. Enter IPv6 without brackets, with a local scope such as `fe80::2%en0` where required. Check the source and press **Start**. Pick the resolved destination. For Wi-Fi on Mac, **Device bind** should match the Wi-Fi adapter and **OS source** should match **Bind**. If they differ, cancel and check your selection. The review does not connect to the server.
+1. **0:00, choose the path.** Select the adapter in Desktop and press **Return** to confirm. For Wi-Fi on Mac, choose Wi-Fi and check the selected source. Avoid live tests on a Mac affected by unresolved connectivity problems. For a wired test, use **Port ID** for a fresh LLDP or CDP observation and **IP & DHCP** for a snapshot. Check **Monitor** for link speed, duplex and drops if needed. Let competing scans finish for a quieter baseline.
+2. **1:00, prepare the peer.** On an authorised second laptop, open **PiNT Flow → Server** and select its wired LAN address and port. Choose **iPerf3** and **Timed** in standalone Flow 0.4 or **iPerf3 server → Successive tests** in PiNT Desktop. Desktop uses stock iPerf3 for live tests. It cannot pair with a PiNT Flow TCP/1 invitation. Press **Start server** and wait for **Ready**. Alternatively, enable an authorised PiNT Hardware listener locally and read its wired test address, port and remaining time. Keep the management hotspot separate. For Wi-Fi testing put the client on the Wi-Fi under test and leave the server wired.
+3. **2:00, review.** In **PiNT Flow → iPerf3 client**, enter the peer's IP or hostname and separate port, usually 5201. Enter IPv6 without brackets, with a local scope such as `fe80::2%en0` where required. Check the source and press **Start**. Pick the resolved destination. For Wi-Fi on Mac, **Device bind** should match the Wi-Fi adapter and **OS source** should match **Bind**. If they differ, cancel and check your selection. The review does not connect to the server.
 4. **3:00, measure.** Press **Start test** only on the authorised path. Quick Test opens two sequential sessions, five seconds of uncapped TCP upload followed by five seconds of reverse download, one stream each. It can occupy available capacity. For a one-off listener choose one direction. **Advanced** supports 1 to 60 seconds, 1 to 8 streams, a reporting interval from 0.25 to 10 seconds within the duration and UDP at 0.01 to 1,000 Mbps total. UDP starts at 1 Mbps, divided across streams. Unsupported options are rejected before load. Use **Stop** at any time.
 5. **4:00, save and stop.** Check each direction's actual duration, role, bytes, path and link warnings. Use **View details**, **Copy summary**, or **Session workbook → Export XLSX**. On the server press **Stop server** and confirm **Stopped**. Export before clearing or quitting. If only upload completed, re-enable the listener, choose **Retry missing** and review the new test. **Run again** restores local settings. Both actions require Start and create a separate run.
 
@@ -69,6 +95,8 @@ PYTHONPATH="$REF" XDG_RUNTIME_DIR="$T" "$REF/.venv/bin/python" -B -m flow.cli --
 Both workflows run `python scripts/build_iperf.py` before PyInstaller. The Windows workflow packages the x64 engine and its Cygwin runtime in the EXE and prepares the matching source and notices for distribution.
 
 ## File formats and implementation
+
+- `network/flow_client.py` checks the installed library and accepts only a bounded in-memory profile. It validates both receiver summaries against the interval bytes, durations, timing windows and configured limits before handing a result to the session.
 
 - `pint.py`, `gui/flow_tab.py`, `gui/interface_picker.py` and `gui/port_tab.py` handle navigation, adapter selection, Port ID provenance, status and closure. The icon reuses the existing Monitor artwork with the existing text fallback. `network/flow_engine.py`, `flow_path.py` and `flow_jobs.py` own processes, path evidence and execution.
 - `network/flow_records.py` and `flow_exchange.py` parse stock JSON and newline-delimited JSON. Each **Original** export is the retained output of one direction. Failed or interrupted output may be incomplete. Stock imports remain unverified. No import can populate runnable settings.

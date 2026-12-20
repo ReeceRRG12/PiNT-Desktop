@@ -142,6 +142,7 @@ class FlowSessionTests(unittest.TestCase):
     def test_lost_bind_requires_explicit_os_route(self, snapshot):
         tab = FlowTab.__new__(FlowTab)
         tab.state = SimpleNamespace(selected_iface="en7", flow_busy=False)
+        tab._sources_stale = False
         tab._source, tab._bind = menu("Use OS route"), menu("Unavailable")
         tab._example_text = Mock()
         snapshot.return_value = Snapshot("en7", ("192.0.2.7",), True)
@@ -153,8 +154,12 @@ class FlowSessionTests(unittest.TestCase):
         self.assertEqual(tab._source.get(), "Unavailable")
         tab._parent, tab._binary, tab.session = Mock(), Mock(), self.session
         tab._pending, tab._review, tab._view = "", None, "Client"
+        tab._closing = False
         tab._say, tab._launch = Mock(), Mock()
-        tab._begin()
+        # Exercise the picker with a fictional enabled iPerf3 page only.
+        with patch("gui.flow_tab.engine") as ui_engine:
+            ui_engine.offline.return_value = False
+            tab._begin()
         tab._launch.assert_not_called()
         self.assertIn("Use OS route", tab._say.call_args.args[0])
         tab._source.set("Use OS route")
@@ -229,6 +234,24 @@ class FlowSessionTests(unittest.TestCase):
         self.addCleanup(book.close)
         self.assertEqual(book.sheetnames, ["ARP"])
         self.assertEqual(tuple(next(book["ARP"].values)), ("IP Address", "MAC Address", "Hostname"))
+
+    def test_simulated_client_keeps_placeholders_out_of_reports(self):
+        sample = Path(__file__).parent / "fixtures/flow-04-offline-example.json"
+        run, = load(sample)
+        self.session.add_flow([run], self.session.generation)
+        self.assertEqual(run.native["config"]["host"], "127.0.0.1")
+        report = self.folder / "memory.xlsx"
+        export_xlsx(self.session, report)
+        book = load_workbook(report)
+        self.addCleanup(book.close)
+        for output in (rows([run]), rows([run], redacted=True), book["PiNT Flow"].values):
+            fields, upload, download = output
+            for row, count in ((upload, 250000), (download, 248750)):
+                self.assertEqual(row[fields.index("Received bytes")], count)
+                self.assertEqual(row[fields.index("Origin")], "SIMULATED")
+                self.assertEqual(row[fields.index("Run state")], "simulated")
+                self.assertFalse(row[fields.index("Endpoint")])
+                self.assertIsNone(row[fields.index("Test port")])
 
     def test_simulated_group_is_labelled_without_imagined_leg(self):
         group = Run(origin="Flow group", native={"schema": "network.group/1", "source": "simulated"})

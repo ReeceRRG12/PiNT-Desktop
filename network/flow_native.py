@@ -12,7 +12,8 @@ from network.flow_records import Leg, Run
 
 _LIMIT = 16 << 20
 _SCHEMA = Path(__file__).with_name("flow_contract") / "run-v1.schema.json"
-_PRIVATE = re.compile(r"credential|passw|secret|pairing|private_key|token|invitation|certificate|^raw$", re.I)
+_PRIVATE = re.compile(r"credential|passw|secret|pairing|private_key|token|invitation|^invite$|certificate|^raw$", re.I)
+_INVITATION = re.compile(r"PF1\.[a-f0-9]{64}\.[A-Za-z0-9_-]{43}")
 
 
 def _check(condition, message):
@@ -24,7 +25,8 @@ def _bounds(item, depth=0):
     _check(depth <= 20, "Too deeply nested.")
     if isinstance(item, dict):
         for key, value in item.items():
-            _check(len(key) <= 128 and not _PRIVATE.search(key), "Unsupported or sensitive field.")
+            _check(len(key) <= 128 and not _PRIVATE.search(key) and not _INVITATION.search(key),
+                   "Unsupported or sensitive field.")
             key.encode()
             _bounds(value, depth + 1)
     elif isinstance(item, list):
@@ -33,6 +35,7 @@ def _bounds(item, depth=0):
             _bounds(value, depth + 1)
     elif isinstance(item, str):
         _check(len(item) <= 65536 and "\0" not in item, "Invalid text.")
+        _check(not _INVITATION.search(item), "Remove private invitations before import.")
         item.encode()
     elif type(item) in (int, float):
         _check(-1e20 <= item <= 1e20, "Out of range number.")
@@ -87,6 +90,12 @@ def validate_part(part, data):
 
 def _validate(doc):
     validate_part("", doc)
+    _check(doc["outcome"] != "simulated" or doc["source"] == "simulated",
+           "Simulated outcomes require a simulated source.")
+    if doc["engine"] == "PiNT Flow TCP/1":
+        _check(doc["config"].get("protocol") != "UDP", "PiNT Flow TCP/1 requires TCP.")
+        if doc.get("os") == "In memory" or doc.get("path", {}).get("kind") == "Simulation":
+            _check(doc["source"] == "simulated", "Simulation labelled as non-simulated.")
     validate_part("config", doc["config"])
     validate_part("clock", doc["clock"])
     start, end = _stamp(doc["started"]), _stamp(doc["ended"])
@@ -115,9 +124,12 @@ def read_native(doc):
         return read_group(doc)
     _validate(doc)
     cfg = doc["config"]
-    simulated = doc["source"] == "simulated" or doc["outcome"] == "simulated"
+    simulated = doc["source"] == "simulated"
+    # Keep placeholder endpoints in the original JSON only, never as test targets in reports.
+    memory = simulated and doc["engine"] == "PiNT Flow TCP/1"
     record = Run(id=doc["id"], origin="SIMULATED" if simulated else "PiNT Flow",
-                 target=cfg.get("host", ""), port=cfg.get("port"), protocol=cfg.get("protocol", ""),
+                 target="" if memory else cfg.get("host", ""), port=None if memory else cfg.get("port"),
+                 protocol=cfg.get("protocol", ""),
                  engine=doc["engine"], started=doc["started"] or "", ended=doc["ended"] or "",
                  elapsed=doc["elapsed"], status=doc["outcome"], native=doc,
                  warnings=list(doc.get("warnings", [])))

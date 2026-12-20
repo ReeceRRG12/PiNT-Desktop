@@ -15,6 +15,18 @@ import sys
 import threading
 import time
 
+OFFLINE_NOTICE = "Flow is offline. Live tests, servers and iPerf3 checks are disabled."
+
+
+def offline() -> bool:
+    """The Flow-only hold also covers stock iPerf3 and loopback."""
+    return os.environ.get("PINT_FLOW_OFFLINE") == "1"
+
+
+def require_live():
+    if offline():
+        raise ValueError(OFFLINE_NOTICE)
+
 
 @dataclass(frozen=True)
 class Engine:
@@ -64,6 +76,7 @@ def discover():
 
 def probe(path, stop=None):
     """Check the operator's trusted binary. Version text is not a signature."""
+    require_live()
     path = str(path or "")
     if path and path == bundled_path():
         root = Path(sys._MEIPASS).resolve()
@@ -339,6 +352,8 @@ def run(args, stop, timeout, on_line, *, server=False, on_server=None):
     Line and server callbacks may run on reader threads. Both pipes are drained
     separately and joined before returning a terminal outcome.
     """
+    if offline():
+        return Outcome("failed", OFFLINE_NOTICE)
     deadline = _Deadline(_number(timeout, 0.01, 300, "Timeout (seconds)"))
     watch = _ServerWatch(args, on_server) if server else None
     if stop.is_set():

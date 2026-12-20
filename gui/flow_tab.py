@@ -13,6 +13,7 @@ from uuid import uuid4
 import customtkinter as ctk
 
 from gui import theme as t, widgets
+from network import flow_client, flow_source
 from network import flow_engine as engine, flow_exchange as exchange, flow_path as path
 from network.flow_jobs import WINDOWS_UDP_NOTE, Job, Plan, prepare
 from network.flow_native import save_native
@@ -20,7 +21,8 @@ from network.flow_native import save_native
 _OS = "Use OS route"
 _UNAVAILABLE = "Unavailable"
 _DIRECTIONS = {"Quick Test": "sequential", "Upload only": "upload", "Download only": "download"}
-_VIEWS = ("Client", "Server", "Results")
+_VIEWS = {"Native": "Native client", "Client": "iPerf3 client",
+          "Server": "iPerf3 server", "Results": "Results"}
 
 
 def _row(parent, pad=4):
@@ -113,28 +115,30 @@ class FlowTab:
         self._cancel_probe = Event()
         self._bundled = engine.bundled_path()
         self._engine_buttons = []
-        self._view = self._mode = "Client"
+        self._view = self._mode = "Native"
+        self._native_job = None
+        self._native_live = False
+        self._sources_stale = False
+        self._stock_checked = False
+        self._stock_label = "iPerf3 unavailable"
         self._pending = ""
+        self._closing = False
         self._last_check = 0
         self._active_status = ""
         self.indicator = ""
         self._points = []
         self._selection = {}
         self._build(parent)
-        self._refresh_sources()
         self.session.register_listener(self._session_change)
         self._timer = root.after(120, self._tick)
-        candidate = engine.discover()
-        if candidate:
-            self._probe(candidate)
 
     def _build(self, parent):
         panel = ctk.CTkFrame(parent, fg_color="transparent")
         panel.pack(fill="both", expand=True, padx=18, pady=(8, 0))
         nav = _row(panel, 2)
-        self._tabs = {name: _button(nav, name, lambda n=name: self._show(n), width=88)
-                      for name in _VIEWS}
-        self._engine_label = widgets.status_label(nav, "iPerf3 unavailable")
+        self._tabs = {name: _button(nav, title, lambda n=name: self._visit(n), width=104)
+                      for name, title in _VIEWS.items()}
+        self._engine_label = widgets.status_label(nav, "Memory only")
         self._engine_label.pack(side="right", padx=6)
 
         # Fixed status and Stop remain accessible even with Advanced expanded.
@@ -152,10 +156,16 @@ class FlowTab:
         self._pages = {name: ctk.CTkScrollableFrame(panel, fg_color="transparent",
                                                     scrollbar_button_color=t.DIVIDER)
                        for name in _VIEWS}
+        self._native(self._pages["Native"])
         self._client(self._pages["Client"])
         self._server(self._pages["Server"])
         self._results(self._pages["Results"])
-        self._say("Enter an authorised endpoint. Review the path before sending traffic.")
+        self._say("Ready. No test has started.")
+
+    def _native(self, page):
+        _label(page, "Test a PiNT Flow server", 20, t.FG, True)
+        _label(page, "Upload and download   ·   Two seconds each", 15, t.ACCENT, True)
+        self._native_note = _label(page, "", 14, t.FG_MUTED)
 
     def _client(self, page):
         first = _row(page)
@@ -292,6 +302,8 @@ class FlowTab:
 
     def _refresh_sources(self, reset=False):
         link = path.snapshot(self.state.selected_iface)
+        reset = reset or self._sources_stale
+        self._sources_stale = False
         # Losing a selected adapter must never silently opt into another route.
         binds = list(link.addresses) or [_UNAVAILABLE]
         sources = [*binds, _OS] if self.state.selected_iface else [_OS]
@@ -321,6 +333,41 @@ class FlowTab:
         if self._command:
             widgets.copy_to_clipboard(self.root, self._command)
 
+    def _review_native(self):
+        problem = flow_client.availability()
+        if not problem and not engine.offline():
+            problem = flow_client.server_availability()
+        self._native_live = not (problem or engine.offline())
+        self._native_job = None if problem or self._native_live else flow_client.NativeJob()
+        message = ("On the other computer, start Flow in IP test mode. "
+                   "Enter its IPv4 address to test upload and download."
+                   if self._native_live else
+                   "Offline mode. Run an example in memory at 1 Mbps. No network speed is measured.")
+        self._native_note.configure(text=problem or message, text_color=t.WARNING if problem else t.FG_MUTED)
+
+    def _visit(self, name):
+        """Only an explicit visit to an iPerf3 page may start discovery."""
+        if self._closing or self.state.flow_busy or self._pending or self._review:
+            return
+        if name in ("Client", "Server") and engine.offline():
+            self._say(engine.OFFLINE_NOTICE, t.WARNING)
+            return
+        self._native_job = None
+        if name == "Native":
+            self._review_native()
+            self._say("Ready. No test has started.")
+        elif name in ("Client", "Server"):
+            self._refresh_sources()
+            self._say("Use only an authorised iPerf3 endpoint.")
+        else:
+            self._say("Review and export evidence without starting a test.")
+        self._show(name)
+        if name in ("Client", "Server") and not self._stock_checked:
+            self._stock_checked = True
+            candidate = engine.discover()
+            if candidate:
+                self._probe(candidate)
+
     def _show(self, name):
         self._view = name
         for key, page in self._pages.items():
@@ -334,38 +381,52 @@ class FlowTab:
 
     def _controls(self):
         busy = self.state.flow_busy
-        start = self._view != "Results" and not busy and not self._pending
+        idle = not busy and not self._pending
+        stock = idle and not engine.offline()
+        native = self._view == "Native"
+        start = (idle and (self._native_live or self._native_job is not None)
+                 if native else stock and self._view != "Results")
+        for name, tab in self._tabs.items():
+            enabled = stock if name in ("Server", "Client") else idle
+            tab.configure(state="normal" if enabled else "disabled")
+        label = ("TCP/1" if self._native_live else "Offline") if native else (
+            "Results" if self._view == "Results" else self._stock_label)
+        self._engine_label.configure(text=label)
         if self._view == "Results":
             self._start.pack_forget()
         elif not self._start.winfo_manager():
             self._start.pack(side="right", before=self._stop, padx=3)
-        self._start.configure(text="Start server" if self._view == "Server" else "Start",
+        action = "Set up test" if self._native_live else "Run simulation"
+        self._start.configure(text=action if native else "Start server" if self._view == "Server" else "Start",
                               state="normal" if start else "disabled", text_color_disabled=t.FG_DIM,
                               fg_color=t.ACCENT if start else t.PANEL)
         self._stop.configure(text="Stop server" if busy and self._mode == "Server" else "Stop",
                              state="normal" if busy or self._pending == "prepare" else "disabled")
-        idle = not busy and not self._pending
         self._import_btn.configure(state="normal" if idle else "disabled")
         for choose, restore in self._engine_buttons:
-            choose.configure(state="normal" if idle else "disabled")
+            choose.configure(state="normal" if stock else "disabled")
             if restore:
-                restore.configure(state="normal" if idle and not self._using_bundled() else "disabled")
+                restore.configure(state="normal" if stock and not self._using_bundled() else "disabled")
         for control in (self._bind, self._server_port, self._policy, self._host, self._port,
                         self._source, self._direction, self._seconds, self._interval,
                         self._protocol, self._streams, self._rate):
             state = "disabled" if busy or self._pending == "prepare" else "normal"
             if control.cget("state") != state:
                 control.configure(state=state)
-        if not busy and self._pending != "prepare":
+        if self._view == "Client" and stock:
             self._preview()
 
     def on_show(self):
-        self._show(self._view)
         if not self.state.flow_busy and not self._pending:
-            self._refresh_sources()
-            if self._view == "Client":
-                self._host.focus_set()
-        self._other.configure(text=self._scan_warning())
+            if self._view == "Native":
+                self._review_native()
+            elif self._view in ("Client", "Server") and not engine.offline():
+                self._refresh_sources()
+                if self._view == "Client":
+                    self._host.focus_set()
+        self._show(self._view)
+        if self._view == "Client":
+            self._other.configure(text=self._scan_warning())
 
     def _scan_warning(self):
         return "Another tool is active and may affect the measurement." if self._other_active() else ""
@@ -377,13 +438,17 @@ class FlowTab:
         return bool(self._bundled and self._binary and Path(self._binary.path) == Path(self._bundled))
 
     def _choose_engine(self):
+        if engine.offline() or self.state.flow_busy or self._pending:
+            return
         candidate = filedialog.askopenfilename(title="Choose a trusted local iPerf3 executable")
         if candidate:
             self._probe(candidate)
 
     def _probe(self, candidate):
+        if engine.offline() or self.state.flow_busy or self._pending:
+            return
         self._binary = None
-        self._engine_label.configure(text="Checking…")
+        self._stock_label = "Checking iPerf3…"
         self._launch("probe", lambda: engine.probe(candidate, self._cancel_probe))
 
     def _launch(self, kind, action):
@@ -403,9 +468,53 @@ class FlowTab:
         self._worker = Thread(target=worker, daemon=True)
         self._worker.start()
 
+    def _open_setup(self):
+        if (self._closing or self._review or self._pending or self.state.flow_busy
+                or self._view != "Native" or not self._parent.winfo_ismapped()):
+            return
+        if engine.offline() or flow_client.server_availability():
+            self._say("Native tests are unavailable. Reopen the native client.", t.WARNING)
+            return
+        try:
+            link = path.snapshot(self.state.selected_iface, native=True)
+            sources = flow_source.sources(link)
+        except Exception:
+            sources = ()
+        if not sources:
+            self._say("Choose an active Desktop adapter with a unique IPv4 address.", t.WARNING)
+            return
+        self._review = _NativeSetup(self, link, sources)
+
+    def _start_native(self, job):
+        if (self._closing or self._pending or self.state.flow_busy or self._review
+                or self._view != "Native" or not self._parent.winfo_ismapped()):
+            job.cancel()
+            return
+        if len(self.session.flow_runs) >= exchange.MAX_RUNS:
+            job.cancel()
+            self._review_native()
+            self._say("Session full. Export and clear before another test.", t.WARNING)
+            return
+        self._native_job = None
+        self._seconds_planned = 4
+        self._new_job("Native", job)
+        self._launch("native", job.run)
+
     def _begin(self):
-        if (not self._parent.winfo_ismapped() or self.state.flow_busy or self._pending
+        if (self._closing or not self._parent.winfo_ismapped() or self.state.flow_busy or self._pending
                 or self._review or self._view == "Results"):
+            return
+        if self._view == "Native":
+            if self._native_live:
+                self._open_setup()
+                return
+            if self._native_job is None:
+                self._say("Native simulation unavailable. Reopen the native client.", t.WARNING)
+                return
+            self._start_native(self._native_job)
+            return
+        if engine.offline():
+            self._say(engine.OFFLINE_NOTICE, t.WARNING)
             return
         if not self._binary:
             self._say("Choose a trusted local iPerf3 executable first.", t.WARNING)
@@ -482,13 +591,17 @@ class FlowTab:
             self._review = None
             self._say("Review cancelled. No traffic sent.")
 
-    def _new_job(self, mode):
+    def _new_job(self, mode, native_job=None):
         self._mode, self.state.flow_busy = mode, True
         self._job_epoch = self._epoch
         self._start_time, self._wall = monotonic(), time()
-        self._active_status = "Starting"
-        self.indicator = "PiNT Flow   ·   " + mode + " starting"
+        self._active_status = ("Testing Flow server" if self._native_live else "Simulating in memory"
+                               ) if native_job else "Starting"
+        self.indicator = "PiNT Flow   ·   " + self._active_status
         self._indicator()
+        if native_job is not None:
+            self._job = native_job
+            return native_job
         generation = self._generation + 1
 
         def emit(key, data):
@@ -501,7 +614,7 @@ class FlowTab:
         return self._job
 
     def _start_client(self, review):
-        if self.state.flow_busy or self._pending:
+        if engine.offline() or self.state.flow_busy or self._pending:
             return
         self._show("Client")
         self._points.clear()
@@ -575,20 +688,22 @@ class FlowTab:
         self._worker = None
         job, self._job = self._job, None
         self.state.flow_busy = False
-        if task == "probe" and event == "done":
-            self._binary = value
+        if task == "probe":
+            self._binary = value if event == "done" else None
+            source = "Bundled" if self._using_bundled() else "Local"
+            self._stock_label = f"{source} iPerf3 {value.version}" if self._binary else "iPerf3 unavailable"
+        if task == "native":
+            self._review_native()
         self._indicator()
         self._controls()
         self._progress["value"] = 0
         if task == "server":
             self._listener.configure(text="Stopped")
-        if event == "error":
-            if task == "probe":
-                self._engine_label.configure(text="iPerf3 unavailable")
+        if task == "native" and self._job_epoch != self._epoch:
+            self._say("Session cleared. Result discarded.")
+        elif event == "error":
             self._say(value, t.ERROR)
         elif task == "probe":
-            source = "Bundled" if self._using_bundled() else "Local"
-            self._engine_label.configure(text=f"{source} iPerf3 {value.version}")
             self._say("Ready. Use only an authorised endpoint.")
         elif task == "prepare":
             self._confirm(value)
@@ -596,12 +711,16 @@ class FlowTab:
             message = job.reason or value.message or "One-off listener finished."
             self._listener.configure(text="Stopped   ·   " + message)
             self._say(message, t.WARNING if value.status != "completed" else t.FG)
-        elif task in ("client", "import"):
+        elif task in ("native", "client", "import"):
             if self._epoch != self._job_epoch:
                 self._say("Session cleared. Unfinished result discarded.")
                 return
+            if task == "native" and job.stop.is_set() and value.status != "cancelled":
+                # Stop arrived between worker completion and dispatch on the Tk thread.
+                self._say("Test stopped. Result discarded.")
+                return
             try:
-                self.session.add_flow([value] if task == "client" else value, self._epoch)
+                self.session.add_flow(value if task == "import" else [value], self._epoch)
             except ValueError as exc:
                 self._say(str(exc), t.ERROR)
                 return
@@ -609,6 +728,15 @@ class FlowTab:
             self._select()
             if task == "import":
                 self._say("Imported offline. No test settings applied.")
+            elif task == "native":
+                self._format.set("Native Flow JSON")
+                if exchange.in_memory(value):
+                    self._say(f"Simulation {exchange.display_status(value)}. No network speed was measured.",
+                              t.SUCCESS if value.status == "simulated" else t.WARNING)
+                elif value.status == "completed":
+                    self._say("Test complete. Rates show what each receiver measured.", t.SUCCESS)
+                else:
+                    self._say(f"Test {value.status}. Check the address and restart the server.", t.WARNING)
             elif value.status == "completed":
                 self._say("Completed. Copy the summary or export the session.", t.SUCCESS)
             else:
@@ -616,6 +744,8 @@ class FlowTab:
                           t.WARNING)
 
     def _tick(self):
+        if self._closing:
+            return
         try:
             for _ in range(48):
                 try:
@@ -631,9 +761,9 @@ class FlowTab:
             now = monotonic()
             if now - self._last_check >= 1:
                 self._last_check = now
-                if self.state.attachment.active:
+                if self._view != "Native" and not engine.offline() and self.state.attachment.active:
                     self.state.attachment.check(path.snapshot(self.state.selected_iface))
-                if self.state.flow_busy:
+                if self.state.flow_busy and self._mode != "Native":
                     self._other.configure(text=self._scan_warning())
             if self.state.flow_busy:
                 elapsed = now - self._start_time
@@ -649,13 +779,17 @@ class FlowTab:
                 self._say(self.indicator, t.ACCENT)
                 self._indicator()
         finally:
-            self._timer = self.root.after(120, self._tick)
+            if not self._closing:
+                self._timer = self.root.after(120, self._tick)
 
     def _session_change(self):
         if self._epoch != self.session.generation:
             self._epoch = self.session.generation
             self._dismiss()
             self._stop_active("Session cleared.")
+            if self._view == "Native" and not self.state.flow_busy:
+                self._review_native()
+                self._controls()
             self.state.attachment.clear()
             self._plot.pack_forget()
             self._points.clear()
@@ -670,7 +804,8 @@ class FlowTab:
         self._selection = {}
         for i, run in reversed(list(enumerate(self.session.flow_runs, 1))):
             origin = "SIMULATED" if run.native.get("source") == "simulated" else run.origin
-            name = f"{i}. {origin}   ·   {run.status}   ·   {run.id[:8]}   ·   {run.target[:42]}"
+            target = "In memory" if exchange.in_memory(run) else run.target[:42]
+            name = f"{i}. {origin}   ·   {exchange.display_status(run)}   ·   {run.id[:8]}   ·   {target}"
             self._selection[name] = run
         options = list(self._selection) or ["No results"]
         self._history.configure(values=options)
@@ -679,7 +814,7 @@ class FlowTab:
 
     def _select(self, *_args, details=False):
         record = self._selection.get(self._history.get())
-        repeat = bool(record and record.settings and record.origin == "Desktop")
+        repeat = bool(record and record.settings and record.origin == "Desktop" and not engine.offline())
         self._again.configure(state="normal" if repeat else "disabled")
         retry = (repeat and record.status == "partial" and
                  record.settings["direction"] == "sequential" and
@@ -693,11 +828,22 @@ class FlowTab:
             text = group_text(record.native)
         else:
             text = exchange.summary(record)
-            if record.native:
+            in_memory = exchange.in_memory(record)
+            if in_memory:
+                text += "\nSimulated receiver totals only. No network path or link speed was measured."
+            elif record.engine == "PiNT Flow TCP/1" and not details:
+                text += "\nThis test is capped. Maximum link speed is unknown."
+            elif record.native:
                 clock = record.native["clock"]
                 uncertainty = clock["uncertainty_ms"]
                 text += "\nClock uncertainty   " + ("unknown" if uncertainty is None else f"{uncertainty} ms")
-            if details:
+            if details and in_memory:
+                text += "\n\nReceiver windows"
+                for row in record.native["intervals"]:
+                    if row["role"] == "receiver" and not row.get("omitted"):
+                        text += (f"\n{row['direction'].title()}   ·   {row['seconds']:.3f} s"
+                                 f"   ·   {row['bytes']:,} bytes   ·   {row['mbps']:.3f} Mbps")
+            elif details:
                 text += "\n\nInterface counters include other traffic. Link rate is separate from throughput."
                 for leg in record.legs:
                     text += (f"\n\n{leg.direction.title()}   ·   {leg.role}   ·   {leg.engine or record.engine}\n"
@@ -714,7 +860,7 @@ class FlowTab:
 
     def _repeat(self, missing=False):
         run = self._selection.get(self._history.get())
-        if self.state.flow_busy or self._pending or not run or not run.settings:
+        if engine.offline() or self.state.flow_busy or self._pending or not run or not run.settings:
             return
         cfg = run.settings
         self._refresh_sources()
@@ -792,6 +938,16 @@ class FlowTab:
         self._dismiss()
         self.state.attachment.clear()
         self._stop_active("Adapter changed. Review the path before starting again.")
+        # A deferred refresh must not keep Use OS route from the previous adapter.
+        self._sources_stale = True
+        if self._view == "Native":
+            if not self.state.flow_busy:
+                self._review_native()
+                self._controls()
+            self._say("Adapter changed. Check the source before starting again.")
+            return
+        if engine.offline():
+            return
         self._refresh_sources(reset=True)
         self._say("Adapter changed. Check the source before starting again.")
 
@@ -802,9 +958,94 @@ class FlowTab:
 
     def stop_workers(self):
         """Also safe when the Tcl interpreter has already gone away."""
+        self._closing = True
+        self._native_job = None
         self._cancel_probe.set()
         if self._job:
             self._job.cancel("Closing PiNT.")
         self._generation += 1
-        if self._worker and self._pending in ("probe", "client", "server"):
+        if self._worker and self._pending in ("probe", "client", "server", "native"):
             self._worker.join(timeout=4)
+        if not self._worker or not self._worker.is_alive():
+            self.state.flow_busy = False
+            self._job = self._worker = None
+            self._pending = ""
+
+
+class _NativeSetup:
+    """One native server test. Nothing is sent until Start test."""
+
+    def __init__(self, tab, link, sources):
+        self.tab, self.link = tab, link
+        self.iface = tab.state.selected_iface
+        self.opened, self.wall = monotonic(), time()
+        self.window = window = ctk.CTkToplevel(tab.root)
+        window.title("PiNT Flow server test")
+        window.transient(tab.root)
+        window.configure(fg_color=t.BG)
+        window.geometry("560x375")
+        buttons = ctk.CTkFrame(window, fg_color="transparent")
+        buttons.pack(side="bottom", fill="x", padx=16, pady=12)
+        _button(buttons, "Cancel", tab._dismiss)
+        _button(buttons, "Start test", self.submit, True, "right", 128)
+        frame = ctk.CTkScrollableFrame(window, fg_color="transparent")
+        frame.pack(fill="both", expand=True, padx=16, pady=8)
+        _label(frame, "Test a PiNT Flow server", 18, t.FG, True)
+        self.source = _field(_row(frame), f"From this computer   ·   {link.name}",
+                             sources[0] if len(sources) == 1 else "Choose IPv4",
+                             options=list(sources), expand=True)
+        row = _row(frame)
+        self.host = _field(row, "Server IPv4", expand=True)
+        self.port = _field(row, "TCP port", "5202", 88)
+        self.rate = _field(row, "Limit (Mbps)", "1", 100)
+        _label(frame, "Upload then download for two seconds each. Choose 1 to 100 Mbps within "
+               "the server limit. A result at the limit leaves the maximum speed unknown.")
+        for widget, limit in ((self.host, 15), (self.port, 5), (self.rate, 3)):
+            check = window.register(lambda text, size=limit: self.endpoint_edit(text, size))
+            widget.configure(validate="key", validatecommand=(check, "%P"))
+        self.status = _label(frame, "Use a trusted network. The server identity is unverified.")
+        window.protocol("WM_DELETE_WINDOW", tab._dismiss)
+        window.bind("<Escape>", lambda _: tab._dismiss())
+        self.timer = window.after(120_000, self.expire)
+        window.grab_set()
+        self.host.focus_set()
+
+    def endpoint_edit(self, text, limit):
+        allowed = "0123456789." if limit == 15 else "0123456789"
+        return len(text) <= limit and all(c in allowed for c in text)
+
+    def destroy(self):
+        self.window.after_cancel(self.timer)
+        self.window.destroy()
+
+    def expire(self):
+        if self.tab._review is self:
+            self.tab._dismiss()
+            self.tab._say("Setup expired. Open a fresh test.", t.WARNING)
+
+    def submit(self):
+        tab = self.tab
+        if tab._review is not self or tab._closing:
+            return
+        age, elapsed = monotonic() - self.opened, time() - self.wall
+        if not (0 <= age < 120 and 0 <= elapsed < 120 and abs(age - elapsed) <= 1):
+            self.expire()
+            return
+        try:
+            if (tab.state.selected_iface != self.iface or engine.offline()
+                    or flow_client.server_availability()):
+                raise flow_source.SetupError("Adapter or availability changed. Reopen the test.")
+            rate = self.rate.get()
+            if not rate.isascii() or not rate.isdigit() or len(rate) > 3 or not 1 <= int(rate) <= 100:
+                raise flow_source.SetupError("Choose a whole number from 1 to 100 Mbps.")
+            review = flow_source.prepare(self.link, self.source.get(), self.host.get(), self.port.get(),
+                                         rate=int(rate))
+            iface = self.iface
+            job = flow_client.NativeJob.server(review, lambda: path.snapshot(iface, native=True))
+        except Exception as exc:
+            message = str(exc) if isinstance(exc, flow_source.SetupError) else "Check the source and server address."
+            self.status.configure(text=message, text_color=t.WARNING)
+            return
+        tab._review = None
+        self.destroy()
+        tab._start_native(job)

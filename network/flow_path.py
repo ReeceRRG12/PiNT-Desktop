@@ -12,6 +12,8 @@ import uuid
 
 import psutil
 
+from network import flow_engine as engine
+
 
 def _unicast(ip):
     address = getattr(ip, 'ipv4_mapped', None) or ip
@@ -86,6 +88,7 @@ def _numeric(address, zone=''):
 
 def resolve(host, port):
     """Called by the preparation worker only. Retain distinct candidates."""
+    engine.require_live()
     host = validate_target(host)
     if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
         raise ValueError('Choose a port from 1 to 65535.')
@@ -119,6 +122,7 @@ def route(target, port, *, device=''):
     and cannot consume a one-off TCP listener. Scope only this socket to the
     reviewed device. Do not bind the source IP, which would mask a mismatch.
     """
+    engine.require_live()
     try:
         address, _, zone = _numeric(target).partition('%')
         v6 = ':' in address
@@ -171,7 +175,7 @@ def _windows_alias(identifier):
     return alias.value
 
 
-def _native_name(selected, adapters, link_family):
+def _native_name(selected, adapters, link_family, *, exact=False):
     if not selected or selected in adapters:
         return selected or ''
     if sys.platform == 'darwin' and re.fullmatch(r'[a-z]+[0-9]+', selected):
@@ -182,6 +186,9 @@ def _native_name(selected, adapters, link_family):
         # A removed GUID must not fall through to an adapter reusing its IP.
         alias = _windows_alias(guid.group(1))
         return alias if alias in adapters else ''
+    if exact:
+        # Native review must never infer a new adapter from cached capture data.
+        return ''
     try:
         from scapy.all import conf
         iface = conf.ifaces.get(selected)
@@ -215,12 +222,12 @@ class Snapshot:
     utc: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))
 
 
-def _addresses(adapters):
+def _addresses(adapters, *, ipv4_only=False):
     # Never claim an interface from an ambiguous bind address.
     owners = {}
     for name, rows in adapters.items():
         for row in rows:
-            if row.family in (socket.AF_INET, socket.AF_INET6):
+            if row.family == socket.AF_INET or (not ipv4_only and row.family == socket.AF_INET6):
                 try:
                     address = _numeric(row.address, name)
                 except (OSError, ValueError):
@@ -232,13 +239,13 @@ def _addresses(adapters):
 _COUNTERS = ('bytes_sent', 'bytes_recv', 'errin', 'errout', 'dropin', 'dropout')
 
 
-def snapshot(iface):
-    """Read metadata without changing Monitor or psutil's counter wrap cache."""
-    if not iface:
+def snapshot(iface, *, native=False):
+    """Native preview needs only an exact adapter, its state and unique IPv4 addresses."""
+    if not iface or (native and engine.offline()):
         return Snapshot()
     try:
         adapters = psutil.net_if_addrs()
-        name = _native_name(iface, adapters, psutil.AF_LINK)
+        name = _native_name(iface, adapters, psutil.AF_LINK, exact=native)
     except (psutil.Error, OSError, AttributeError, ValueError):
         return Snapshot()
     if not name:
@@ -254,6 +261,10 @@ def snapshot(iface):
             duplex = {psutil.NIC_DUPLEX_FULL: 'Full', psutil.NIC_DUPLEX_HALF: 'Half'}.get(stat.duplex)
     except (psutil.Error, OSError, ValueError):
         pass
+    addresses = () if up is False else tuple(
+        address for address, owners in _addresses(adapters, ipv4_only=native).items() if owners == {name})
+    if native:
+        return Snapshot(name, addresses, up, mac=mac)
     counters = {}
     try:
         current = psutil.net_io_counters(pernic=True, nowrap=False).get(name)
@@ -264,8 +275,6 @@ def snapshot(iface):
                     counters[key] = value
     except (psutil.Error, OSError, ValueError):
         pass
-    addresses = () if up is False else tuple(
-        address for address, owners in _addresses(adapters).items() if owners == {name})
     return Snapshot(name, addresses, up, speed, duplex, mac, counters)
 
 

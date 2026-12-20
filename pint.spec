@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, copy_metadata
 
 ctk_datas = collect_data_files('customtkinter')
 
@@ -23,8 +23,12 @@ a = Analysis(
         ('network',            'network'),
         ('icons',              'icons'),
         *ctk_datas,
+        *copy_metadata('pint-flow'),
     ],
     hiddenimports=[
+        'flow.brand',
+        'flow.native',
+        'flow.simulation',
         'gui',
         'gui.interface_picker',
         'gui.port_tab',
@@ -33,13 +37,16 @@ a = Analysis(
         'gui.export_tab',
         'gui.monitor_tab',
         'gui.flow_tab',
+        'network.flow_client',
         'network.flow_engine',
         'network.flow_exchange',
         'network.flow_group',
         'network.flow_jobs',
+        'network.flow_memory',
         'network.flow_native',
         'network.flow_path',
         'network.flow_records',
+        'network.flow_source',
         'gui.settings_tab',
         'gui.arp_tab',
         'gui.portscan_tab',

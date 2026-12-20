@@ -2,7 +2,7 @@
 # A native app for the build machine's architecture. Distribution signing and
 # notarization require a separately configured Apple Developer identity.
 import os
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 a = Analysis(
     ['pint.py'],
@@ -12,8 +12,10 @@ a = Analysis(
            ('build/engine/IPERF3-LICENSE.txt', 'engine'),
            ('network/flow_contract/run-v1.schema.json', 'network/flow_contract'),
            ('network/flow_contract/LICENSE', 'network/flow_contract'),
+           *copy_metadata('pint-flow'),
            *collect_data_files('customtkinter')],
     hiddenimports=[*collect_submodules('gui'), *collect_submodules('network'),
+                   'flow.brand', 'flow.native', 'flow.simulation',
                    'PIL._tkinter_finder', 'psutil'],
     hookspath=[], hooksconfig={}, runtime_hooks=[], excludes=[], noarchive=False,
 )

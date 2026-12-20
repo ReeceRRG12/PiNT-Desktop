@@ -4,6 +4,10 @@ PiNT Desktop and the build code adapted from PiNT Flow are copyright (c) 2026
 ReeceRRG12 and distributed under the [MIT licence](LICENSE). The separate
 measurement executable and its runtime carry their own notices.
 
+## Native Flow library
+
+The [PiNT Flow 0.4 library](https://github.com/ReeceRRG12/PiNT-Flow/tree/v0.4) supplies the native IP test and in-memory simulation. Its [MIT licence](network/flow_contract/LICENSE) is included with the application. Desktop uses the base Python package without its optional Qt interface.
+
 ## iPerf3
 
 The Windows x64, Apple Silicon and Intel Mac packages include a separate copy of
