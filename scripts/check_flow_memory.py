@@ -5,6 +5,7 @@ import sys
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITES = ("client", "source", "offline", "ui", "native", "records", "session", "group")
@@ -27,9 +28,12 @@ def main():
 
     sys.addaudithook(offline)
     sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-    suite = unittest.defaultTestLoader.loadTestsFromNames(
-        ["test_flow_" + name for name in SUITES])
-    result = unittest.TextTestRunner().run(suite)
+    # CustomTkinter probes the OS theme on import. Linux uses a gsettings
+    # subprocess. Keep these headless controls independent of the host theme.
+    with patch("darkdetect.theme", return_value="Light"):
+        suite = unittest.defaultTestLoader.loadTestsFromNames(
+            ["test_flow_" + name for name in SUITES])
+        result = unittest.TextTestRunner().run(suite)
     if attempts:
         raise SystemExit("Blocked operations: " + ", ".join(sorted(set(attempts))))
     if [t for t in threading.enumerate() if t is not threading.main_thread()]:
