@@ -13,8 +13,10 @@ a = Analysis(
            ('network/flow_contract/run-v1.schema.json', 'network/flow_contract'),
            ('network/flow_contract/LICENSE', 'network/flow_contract'),
            *copy_metadata('pint-flow'),
+           *copy_metadata('zeroconf'), *copy_metadata('ifaddr'),
            *collect_data_files('customtkinter')],
     hiddenimports=[*collect_submodules('gui'), *collect_submodules('network'),
+                   *collect_submodules('zeroconf'), 'ifaddr',
                    'flow.brand', 'flow.native', 'flow.simulation',
                    'PIL._tkinter_finder', 'psutil'],
     hookspath=[], hooksconfig={}, runtime_hooks=[], excludes=[], noarchive=False,
@@ -32,11 +34,12 @@ app = BUNDLE(
     coll, name='PiNT.app', icon='logo.png', bundle_identifier='com.pinetworktools.pint',
     info_plist={
         'CFBundleDisplayName': 'PiNT',
-        'CFBundleShortVersionString': '1.8.5',
-        'CFBundleVersion': '1.8.5',
-        'CFBundleGetInfoString': 'PiNT Desktop 1.8.5',
+        'CFBundleShortVersionString': '1.8.6',
+        'CFBundleVersion': '1.8.6',
+        'CFBundleGetInfoString': 'PiNT Desktop 1.8.6',
+        'NSBonjourServices': ['_pint-flow._tcp'],
         'NSHighResolutionCapable': True,
         'NSLocalNetworkUsageDescription':
-            'PiNT discovers switches and devices on the network you select.',
+            'PiNT finds Flow servers, switches and devices on the network you select.',
     },
 )

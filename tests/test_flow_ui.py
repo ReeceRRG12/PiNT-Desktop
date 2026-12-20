@@ -6,10 +6,11 @@ from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from gui.flow_tab import FlowTab, _VIEWS
 from network import flow_engine as engine
+from network.flow_discovery import Server
 from network.flow_exchange import summary
 from session import SessionManager
 
@@ -21,12 +22,14 @@ LOCAL = "/local/iperf3"
 def build_controls(tab, parent):
     for name in ("_engine_label _status _start _stop _import_btn _bind _server_port _policy "
                  "_host _port _source _direction _seconds _interval _protocol _streams _rate "
-                 "_preview _native_title _native_note _other _plot _history _again _retry _report _format").split():
+                 "_preview _native_header _native_title _native_note _other _plot _history _again "
+                 "_retry _report _format _details _result_tools _overview _result_note _activity _phase").split():
         setattr(tab, name, Mock())
-    tab._progress = {}
+    tab._progress, tab._footer = MagicMock(), Mock()
     tab._tabs = {key: Mock() for key in _VIEWS}
     tab._pages = {key: Mock() for key in _VIEWS}
     tab._cards = {}
+    tab._result_cards = {name: (Mock(), Mock()) for name in ("upload", "download")}
     tab._history.set.side_effect = lambda key: setattr(tab._history.get, "return_value", key)
     with patch("gui.flow_tab._row"), patch("gui.flow_tab._label"), patch(
             "gui.flow_tab._button", side_effect=lambda row, text, callback, **kw: Mock(invoke=callback)):
@@ -303,7 +306,7 @@ class NativeViewTests(unittest.TestCase):
                 self.assertFalse(tab.session.flow_runs)
                 self.assertEqual(tab._view, "Native")
 
-    def setup_window(self):
+    def setup_form(self):
         """Construct the real setup with lightweight widgets. No Tk interpreter."""
         def entry(*args, options=None, **kwargs):
             widget = Mock()
@@ -313,8 +316,9 @@ class NativeViewTests(unittest.TestCase):
             widget.delete.side_effect = lambda *args: widget.set("")
             return widget
 
-        for name in ("_row", "ctk.CTkFrame", "ctk.CTkScrollableFrame", "ctk.CTkToplevel", "t.tk_font"):
-            self.enterContext(patch("gui.flow_tab." + name))
+        self.enterContext(patch("gui.flow_tab._row"))
+        self.enterContext(patch("gui.flow_tab.ctk.CTkFrame", side_effect=lambda *a, **k:
+                                Mock(winfo_children=Mock(return_value=[]))))
         self.enterContext(patch("gui.flow_tab._button", side_effect=lambda *args, **kw: Mock()))
         self.enterContext(patch("gui.flow_tab._label", side_effect=lambda *args, **kw: Mock()))
         self.enterContext(patch("gui.flow_tab._field", side_effect=entry))
@@ -325,24 +329,24 @@ class NativeViewTests(unittest.TestCase):
         self.snapshot = self.enterContext(patch("gui.flow_tab.path.snapshot",
                                                 return_value=Snapshot("en7", ("192.0.2.50",), True)))
         self.factory = self.enterContext(patch("gui.flow_tab.flow_client.NativeJob.server"))
+        self.discover = self.enterContext(patch("gui.flow_tab.flow_discovery.discover", return_value=()))
         self.tab.on_show()
-        self.snapshot.assert_not_called()
-        self.tab._begin()
         self.snapshot.assert_called_once_with("en7", native=True)
-        form = self.tab._review
-        form.window.after.assert_called_once_with(120_000, form.expire)
-        return form
+        self.discover.assert_not_called()
+        self.factory.assert_not_called()
+        self.assertIsNone(self.tab._review)
+        return self.tab._setup
 
     def test_native_start_uses_explicit_source_and_ip_only(self):
-        form = self.setup_window()
+        form = self.setup_form()
         self.factory.assert_not_called()
-        self.assertEqual(form.source.get(), "192.0.2.50")
+        self.assertEqual(form.address, "192.0.2.50")
         self.assertEqual((form.host.get(), form.port.get(), form.rate.get()), ("", "5202", "1"))
         self.assertFalse(form.limited)
-        form.limits.pack_forget.assert_called_once()
+        form.limits.pack.assert_not_called()
         form.host.set("192.0.2.51")
         with patch.object(self.tab, "_start_native") as start:
-            form.submit()
+            self.tab._begin()
             form.submit()
             start.assert_called_once_with(self.factory.return_value)
         self.factory.assert_called_once()
@@ -353,17 +357,17 @@ class NativeViewTests(unittest.TestCase):
         self.tab.state.selected_iface = "en9"
         current()
         self.snapshot.assert_called_with("en7", native=True)
-        self.assertIsNone(self.tab._review)
+        self.assertIsNone(self.tab._setup)
 
     def test_limited_diagnostic_needs_explicit_choice_and_start(self):
-        form = self.setup_window()
+        form = self.setup_form()
         form.host.set("192.0.2.51")
         form.toggle_mode()
         self.assertTrue(form.limited)
-        form.start.configure.assert_called_with(text="Start limited test")
+        self.assertEqual(self.tab._start.configure.call_args.kwargs["text"], "Start limited test")
         form.toggle_mode()
         self.assertFalse(form.limited)
-        form.start.configure.assert_called_with(text="Start speed test")
+        self.assertEqual(self.tab._start.configure.call_args.kwargs["text"], "Start speed test")
         form.toggle_mode()
         self.factory.assert_not_called()
         form.rate.set("25")
@@ -382,7 +386,7 @@ class NativeViewTests(unittest.TestCase):
         self.assertEqual((review.plan.rate, review.plan.duration), (25, 2))
 
     def test_invalid_test_or_adapter_change_blocks_start(self):
-        form = self.setup_window()
+        form = self.setup_form()
         form.toggle_mode()
         self.assertFalse(form.endpoint_edit("example.test", 15))
         for host, port, rate in (("example.test", "5202", "1"), ("192.0.2.50", "5202", "1"),
@@ -392,20 +396,197 @@ class NativeViewTests(unittest.TestCase):
             form.port.set(port)
             form.rate.set(rate)
             form.submit()
-            self.assertIs(self.tab._review, form)
+            self.assertIs(self.tab._setup, form)
             self.factory.assert_not_called()
         form.rate.set("1")
         self.tab.state.selected_iface = "en9"
         form.submit()
         self.factory.assert_not_called()
         self.tab.on_interface_changed()
-        self.assertIsNone(self.tab._review)
+        self.assertIsNot(self.tab._setup, form)
+        self.assertEqual(self.tab._setup.host.get(), "")
         self.assertIsNone(self.tab._worker)
 
     def test_expired_native_form_cannot_start_or_retain_input(self):
-        form = self.setup_window()
+        form = self.setup_form()
+        self.assertTrue(form.endpoint_edit("192.0.2.51", 15))
+        form.host.set("192.0.2.51")
+        self.tab.root.after.assert_called_with(120_000, form.expire)
         form.wall -= 121
         form.submit()
-        self.assertIsNone(self.tab._review)
+        self.assertIsNot(self.tab._setup, form)
+        self.assertEqual(self.tab._setup.host.get(), "")
         self.factory.assert_not_called()
         self.assertIn("expired", self.tab._status.configure.call_args.kwargs["text"])
+
+    def test_discovery_selects_address_and_port_without_starting(self):
+        form = self.setup_form()
+        peer = Server("Studio", "192.0.2.51", 5308, "speed", 10)
+        self.discover.return_value = (peer, Server("Hall", "192.0.2.52", 5202))
+        form.find_servers()
+        self.assertEqual(self.tab._pending, "discovery")
+        self.tab._begin()
+        self.finish()
+        self.discover.assert_called_once_with(form.link, "192.0.2.50", self.tab._cancel_search)
+        self.assertFalse(form.host.get())
+        self.assertEqual(len(form.servers), 2)
+        form.choose_server(peer)
+        self.assertEqual((form.host.get(), form.port.get()), (peer.host, "5308"))
+        self.assertFalse(self.tab.session.flow_runs)
+        self.factory.assert_not_called()
+        with patch.object(self.tab, "_start_native") as start:
+            self.tab._begin()
+            start.assert_called_once_with(self.factory.return_value)
+        review, _ = self.factory.call_args.args
+        self.assertEqual((review.plan.host, review.plan.port), (peer.host, peer.port))
+
+    def test_limited_discovery_respects_advertised_cap_and_mode(self):
+        form = self.setup_form()
+        peer = Server("Limited", "192.0.2.51", 5308, "limited", 5, 5_500_000)
+        self.discover.return_value = (peer,)
+        form.find_servers()
+        self.finish()
+        form.choose_server(peer)
+        self.assertTrue(form.limited)
+        self.assertEqual(form.rate.get(), "1")
+        form.rate.set("6")
+        self.tab._begin()
+        form.toggle_mode()
+        self.tab._begin()
+        self.factory.assert_not_called()
+        form.toggle_mode()
+        form.rate.set("5")
+        with patch.object(self.tab, "_start_native"):
+            self.tab._begin()
+        self.assertEqual(self.factory.call_args.args[0].plan.rate, 5)
+
+    def test_empty_search_and_unavailable_discovery_keep_manual_entry(self):
+        form = self.setup_form()
+        form.host.set("192.0.2.51")
+        for outcome, message in (((), "No servers"), (OSError("internal"), "unavailable")):
+            self.discover.side_effect = [outcome]
+            form.find_servers()
+            self.finish()
+            self.assertIn(message, form.hint.configure.call_args.kwargs["text"])
+            self.assertEqual(form.host.get(), "192.0.2.51")
+            self.factory.assert_not_called()
+        with patch.object(self.tab, "_start_native") as start:
+            self.tab._begin()
+            start.assert_called_once()
+
+    def test_cancel_or_changed_source_drops_queued_discovery(self):
+        from network.flow_path import Snapshot
+        form = self.setup_form()
+        self.discover.return_value = (Server("Studio", "192.0.2.51", 5202),)
+        for cancel in (form.find_servers, self.tab.on_hide, self.tab.on_interface_changed,
+                       self.tab.session.clear):
+            form = self.tab._setup
+            form.find_servers()
+            self.tab._worker.join(timeout=2)
+            cancel()
+            self.assertTrue(self.tab._cancel_search.is_set())
+            self.finish()
+            self.assertFalse(self.tab._setup.servers)
+            self.assertFalse(self.tab._setup.host.get())
+        form = self.tab._setup
+        form.find_servers()
+        self.snapshot.return_value = Snapshot("en7", ("192.0.2.99",), True)
+        self.finish()
+        self.assertFalse(form.servers)
+        self.factory.assert_not_called()
+
+    def test_missing_adapter_and_offline_hold_cannot_browse(self):
+        from network.flow_path import Snapshot
+        form = self.setup_form()
+        with patch("gui.flow_tab.engine.offline", return_value=True):
+            form.find_servers()
+        self.snapshot.return_value = Snapshot()
+        form.find_servers()
+        self.tab.on_interface_changed()
+        self.assertIsNone(self.tab._setup)
+        self.tab._begin()
+        self.discover.assert_not_called()
+        self.factory.assert_not_called()
+        self.assertIsNone(self.tab._worker)
+
+    def test_shutdown_joins_discovery_without_opening_a_connection(self):
+        form = self.setup_form()
+        waiting = Event()
+
+        def search(link, source, cancel):
+            waiting.set()
+            self.assertTrue(cancel.wait(3))
+            return ()
+
+        self.discover.side_effect = search
+        form.find_servers()
+        worker = self.tab._worker
+        self.assertTrue(waiting.wait(2))
+        self.tab.shutdown()
+        self.assertFalse(worker.is_alive())
+        self.assertIsNone(self.tab._setup)
+        self.factory.assert_not_called()
+
+    def test_new_search_clears_old_mode_even_if_server_was_restarted(self):
+        form = self.setup_form()
+        peer = Server("Old", "192.0.2.51", 5202, "limited", 2, 1_000_000)
+        self.discover.side_effect = [(peer,), ()]
+        form.find_servers()
+        self.finish()
+        form.choose_server(peer)
+        form.toggle_mode()
+        form.find_servers()
+        self.finish()
+        self.assertFalse(form.servers)
+        self.assertEqual(form.host.get(), peer.host)
+        with patch.object(self.tab, "_start_native") as start:
+            self.tab._begin()
+            start.assert_called_once()
+        self.assertTrue(self.factory.call_args.args[0].automatic)
+
+    def test_multiple_addresses_need_explicit_source_and_reselection(self):
+        from network.flow_path import Snapshot
+        self.setup_form()
+        self.snapshot.return_value = Snapshot("en7", ("192.0.2.50", "192.0.2.51"), True)
+        self.tab.on_show()
+        form = self.tab._setup
+        form.find_servers()
+        self.discover.assert_not_called()
+        form.source.set("192.0.2.51")
+        form.source_changed()
+        peer = Server("Studio", "192.0.2.52", 5321, "speed", 10)
+        self.discover.return_value = (peer,)
+        form.find_servers()
+        self.finish()
+        self.assertEqual(self.discover.call_args.args[1], "192.0.2.51")
+        form.choose_server(peer)
+        form.source.set("192.0.2.50")
+        form.source_changed()
+        form.choose_server(peer)
+        self.assertEqual((form.host.get(), form.port.get()), ("", "5202"))
+        self.factory.assert_not_called()
+
+    def test_result_cards_require_one_complete_live_receiver_pair(self):
+        from network.flow_records import Leg, Run
+        record = Run(engine="PiNT Flow TCP/1", origin="PiNT Flow", status="completed",
+                     warnings=["Capped application payload. Maximum link capacity is unknown.",
+                               "IP test. Peer identity was not verified."],
+                     native={"role": "client", "source": "live", "config": {"rate": 5},
+                             "schema": "network.run/1"},
+                     legs=[Leg(direction="upload", seconds=2, receiver_mbps=4.92),
+                           Leg(direction="download", seconds=2.1, receiver_mbps=4.98)])
+        self.assertTrue(self.tab._show_rates(record))
+        for i, direction in enumerate(("upload", "download")):
+            metric, note = self.tab._result_cards[direction]
+            metric.configure.assert_called_once_with(text=f"{record.legs[i].receiver_mbps:.2f} Mbps")
+            self.assertIn("Receiver", note.configure.call_args.kwargs["text"])
+        self.assertIn("Limited to 5 Mbps", self.tab._result_note.configure.call_args.kwargs["text"])
+        self.assertIn("Peer identity was not verified.", self.tab._result_note.configure.call_args.kwargs["text"])
+        record.native["source"] = "simulated"
+        self.assertFalse(self.tab._show_rates(record))
+        record.native["source"] = "live"
+        record.status = "partial"
+        self.assertFalse(self.tab._show_rates(record))
+        record.status = "completed"
+        record.legs[0].receiver_mbps = None
+        self.assertFalse(self.tab._show_rates(record))

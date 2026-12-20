@@ -142,6 +142,7 @@ class NativeJob:
         self.reason = ""
         self._lock = Lock()
         self._used = False
+        self.phase = "Connecting"
         self._opened, self._wall = monotonic(), time()
         self._review = self._current = None
 
@@ -207,7 +208,20 @@ class NativeJob:
         self._verify_server()
         _require(not server_availability())
         self._check_review()
-        doc = native.run_ip(self._review.plan, self.stop)
+        # Publish only the phase. Receiver rates still go through full result
+        # validation before they reach the UI or the session.
+        plan = self._review.plan
+        directions = iter(plan.legs)
+
+        def progress(kind, row):
+            if kind != "phase" or self.stop.is_set():
+                return
+            if row["name"] == "measured":
+                self.phase = next(directions).title()
+            elif row["name"] == "finalising":
+                self.phase = "Finalising"
+
+        doc = native.run_ip(plan, self.stop, emit=progress)
         doc.pop("raw", None)
         if doc["outcome"] != "completed":
             doc["warnings"] = []  # The library can include raw exception messages.

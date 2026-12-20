@@ -1,7 +1,7 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-1.8.5-blue)
+![Source version](https://img.shields.io/badge/source-1.8.6-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
@@ -19,7 +19,7 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **Network adapter picker:** detects all interfaces on launch, lets you choose the right one with a recommended highlight; remembers selection for the session
 - **Quick Launch buttons:** once a management IP is found, SSH via macOS Terminal or Windows PuTTY/OpenSSH, optional Telnet clients, and HTTP/HTTPS in your browser
 - **Port Monitor tab:** displays negotiated link speed and duplex; tracks dropped and errored packets since monitoring started for basic cable-test feedback
-- **[PiNT Flow](docs/flow/README.md)** in Desktop 1.8.5 measures LAN upload and download speeds on the selected adapter. Choose a limited test for diagnostics or use the separate iPerf3 client and five-minute server.
+- **[PiNT Flow](docs/flow/README.md)** finds advertised Flow servers on the selected adapter and measures LAN upload and download speeds. Choose a limited test for diagnostics or use the separate iPerf3 client and five-minute server.
 - **mDNS / Bonjour browser:** discovers devices broadcasting on the local network
 - **Simple / Full view toggle:** clean view for quick reference, full view for Bonjour gateway config
 - **mDNS address resolution:** prefers advertised SRV-target A/AAAA records, using the packet source as a fallback; proxy responses retain the service device address
@@ -153,7 +153,7 @@ python pint.py
 ```
 
 Source launches can use an installed iPerf3 or **Advanced → Choose iPerf3**.
-For a **LAN speed test**, start the matching PiNT Flow server on another computer. In **Diagnose → PiNT Flow → Set up test**, check the selected adapter, enter the server IPv4 address and choose **Start speed test**. Upload and download run for 10 seconds each and can briefly slow other traffic. Use **Stop** at any time. The [short guide](docs/flow/README.md) also covers limited tests and offline checks.
+For a **LAN speed test**, start a PiNT Flow server on another computer. Open **Diagnose → PiNT Flow → Speed test**, check the adapter and choose **Find servers**. Select a server or enter its IPv4 address manually. Check the port and choose **Start speed test**. Upload and download run for 10 seconds each and can briefly slow other traffic. Use **Stop** at any time. The [short guide](docs/flow/README.md) covers discovery, limited tests and offline checks.
 
 Preferences are written only when Apply Settings is pressed, to
 `~/Library/Application Support/PiNT/settings.json` on macOS or
@@ -244,6 +244,7 @@ PiNT-Desktop/
 │   ├── lldp_parser.py        # LLDP protocol parser
 │   ├── cdp_parser.py         # CDP protocol parser
 │   ├── mdns_scanner.py       # mDNS / Bonjour discovery; IPs read from packet source
+│   ├── flow_discovery.py     # PiNT Flow server discovery on the selected IPv4 adapter
 │   ├── arp_scanner.py        # ARP subnet sweep
 │   ├── port_scanner.py       # TCP connect port scanner
 │   ├── snmp_query.py         # SNMP v1/v2c GET & WALK (raw UDP, no dependencies)
@@ -292,6 +293,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v1.8.6](docs/flow/README.md)** | Flow server discovery, single-screen test setup and separate upload and download results |
 | **[v1.8.5](docs/flow/README.md)** | Native PiNT Flow LAN speed test, limited diagnostics and offline simulation |
 | **[v1.8.0](docs/release-notes-1.8.0.md)** | PiNT Flow client, temporary server, adapter checks and session exports |
 | v1.8.0-beta.1 | First preview of PiNT Flow in Diagnose |

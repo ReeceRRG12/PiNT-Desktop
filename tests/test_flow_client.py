@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import threading
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from network import flow_client as client
 
@@ -122,7 +122,7 @@ class ServerClientTests(unittest.TestCase):
         record = job.run()
         self.assertEqual((self.current.call_count, self.preview.call_count), (2, 2))
         self.assertEqual(self.send.call_count, 1)
-        self.send.assert_called_once_with(self.review.plan, job.stop)
+        self.send.assert_called_once_with(self.review.plan, job.stop, emit=ANY)
         self.assertEqual((record.origin, record.status), ("PiNT Flow", "completed"))
         self.assertEqual([leg.receiver_bytes for leg in record.legs], [250000, 248750])
         self.assertEqual(record.native["config"]["rate"], 25)
@@ -133,6 +133,22 @@ class ServerClientTests(unittest.TestCase):
             job.run()
         self.assertEqual(self.send.call_count, 1)
 
+    def test_live_phases_follow_engine_events_without_exposing_unchecked_measurements(self):
+        self.select_speed_test()
+        job = self.job()
+        seen = []
+
+        def run(plan, cancel, emit):
+            for kind, name in (("phase", "setup"), ("phase", "measured"), ("summary", PRIVATE),
+                               ("phase", "measured"), ("phase", "finalising")):
+                emit(kind, {"name": name})
+                seen.append(job.phase)
+            return self.speed_response()
+
+        self.send.side_effect = run
+        job.run()
+        self.assertEqual(seen, ["Connecting", "Upload", "Upload", "Download", "Finalising"])
+
     def test_speed_test_uses_actual_receiver_rates_and_tail_without_a_cap(self):
         from network.flow_exchange import summary
 
@@ -141,7 +157,7 @@ class ServerClientTests(unittest.TestCase):
         job = self.job()
         self.assertEqual(job.planned_seconds, 20)
         record = job.run()
-        self.send.assert_called_once_with(self.review.plan, job.stop)
+        self.send.assert_called_once_with(self.review.plan, job.stop, emit=ANY)
         self.assertEqual([leg.receiver_mbps for leg in record.legs], [160, 800])
         self.assertEqual(len(record.native["intervals"]), 20)
         self.assertEqual(record.native["intervals"][-1]["seconds"], 1.25)

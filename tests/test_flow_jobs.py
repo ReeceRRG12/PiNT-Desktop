@@ -1,7 +1,7 @@
 """No traffic. Simulated route, capture and in-flight adapter changes."""
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 import unittest
 from uuid import uuid4
 
@@ -200,7 +200,7 @@ class CallbackTests(unittest.TestCase):
         tab._closing = False
         tab._pending, tab._review = "", None
         tab._view, tab._native_live = "Native", True
-        tab._open_setup = Mock()
+        tab._setup = Mock()
         tab.state = SimpleNamespace(flow_busy=False)
         tab._parent = Mock()
         tab._new_job = Mock()
@@ -212,11 +212,11 @@ class CallbackTests(unittest.TestCase):
         tab.state.flow_busy = False
         tab._closing = True
         tab._begin()
-        tab._open_setup.assert_not_called()
+        tab._setup.submit.assert_not_called()
         tab._new_job.assert_not_called()
         tab._closing = False
         tab._begin()
-        tab._open_setup.assert_called_once_with()
+        tab._setup.submit.assert_called_once_with()
 
     def test_same_cancelled_and_changed_picker(self):
         app = PiNTApp.__new__(PiNTApp)
@@ -237,7 +237,7 @@ class CallbackTests(unittest.TestCase):
         tab._epoch, tab._job_epoch, tab._generation = 2, 1, 5
         tab._pending, tab._job, tab.state, tab.session = "client", Mock(), Mock(), Mock()
         tab._controls = tab._indicator = tab._say = Mock()
-        tab._progress = {}
+        tab._progress = MagicMock()
         tab._update_job("leg", Leg())
         tab._finished("done", Run())
         tab.session.add_flow.assert_not_called()

@@ -349,6 +349,7 @@ class PiNTApp:
             self._panels["flow"].place(relwidth=1, relheight=1)
             self._flow_tab.on_show()
         else:
+            self._flow_tab.on_hide()
             self._panels["flow"].place_forget()
         self._panels[key].tkraise()
         self._flow_status()

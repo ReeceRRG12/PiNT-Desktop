@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 
-from PyInstaller.utils.hooks import collect_data_files, copy_metadata
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 ctk_datas = collect_data_files('customtkinter')
 
@@ -24,8 +24,12 @@ a = Analysis(
         ('icons',              'icons'),
         *ctk_datas,
         *copy_metadata('pint-flow'),
+        *copy_metadata('zeroconf'),
+        *copy_metadata('ifaddr'),
     ],
     hiddenimports=[
+        *collect_submodules('zeroconf'),
+        'ifaddr',
         'flow.brand',
         'flow.native',
         'flow.simulation',
@@ -38,6 +42,7 @@ a = Analysis(
         'gui.monitor_tab',
         'gui.flow_tab',
         'network.flow_client',
+        'network.flow_discovery',
         'network.flow_engine',
         'network.flow_exchange',
         'network.flow_group',

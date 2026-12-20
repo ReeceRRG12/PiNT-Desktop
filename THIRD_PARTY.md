@@ -8,6 +8,8 @@ measurement executable and its runtime carry their own notices.
 
 The [PiNT Flow 0.4 library](https://github.com/ReeceRRG12/PiNT-Flow/tree/v0.4) supplies the native IP test and in-memory simulation. Its [MIT licence](network/flow_contract/LICENSE) is included with the application. Desktop uses the base Python package without its optional Qt interface.
 
+Desktop browses for Flow servers with [python-zeroconf](https://github.com/python-zeroconf/python-zeroconf) (LGPL-2.1-or-later) and [ifaddr](https://github.com/pydron/ifaddr) (MIT). The app includes their licences in the respective `.dist-info` directories.
+
 ## iPerf3
 
 The Windows x64, Apple Silicon and Intel Mac packages include a separate copy of

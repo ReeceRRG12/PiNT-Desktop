@@ -1,23 +1,31 @@
 # PiNT Flow in Desktop
 
-Field guide for **PiNT Desktop 1.8.5**. Open **Diagnose → PiNT Flow**, or press **Command-Shift-F** on macOS or **Ctrl-Shift-F** on Windows. The native client opens first. The published 1.8.0 builds predate this client.
+Field guide for **PiNT Desktop 1.8.6**. Open **Diagnose → PiNT Flow**, or press **Command-Shift-F** on macOS or **Ctrl-Shift-F** on Windows. **Speed test** opens first.
 
 ## LAN speed test
 
 1. On the other computer open **PiNT Flow → Server → LAN speed test**. Choose the LAN address and start the server.
-2. In Desktop select the adapter, open **Native client → Set up test** and confirm the source address. Enter the server IPv4 address and choose **Start speed test**.
-3. One TCP stream uploads for 10 seconds, then downloads for 10 seconds. The test uses available bandwidth and can briefly slow other traffic. Choose **Stop** at any time.
-4. Read the upload and download rates in **Results**. Each figure shows the Mbps measured by the receiver for that direction. Both computers and the network between them can affect the result.
+2. On the **Speed test** screen, check the adapter and local IPv4 address. If the adapter has several addresses, choose one. Select **Find servers**, then **Choose** beside the server you recognise. You can also enter its IPv4 address and port directly.
+3. Check the server address, port and mode. **Start speed test** runs one TCP stream for 10 seconds of upload followed by 10 seconds of download. The test uses available bandwidth and can briefly slow other traffic. Choose **Stop** at any time.
+4. **Results** shows the receiver rate in Mbps for each direction. Both computers and the network between them can affect the result. Use **View details** for the underlying report or **Export** for file options.
 
-For a short diagnostic, select **Limited test** on the server and **Use limited test** in Desktop. Choose a whole number from 1 to 100 Mbps within the server limit, then **Start limited test**. The default is 1 Mbps for two seconds each way. A capped result cannot establish maximum link speed.
+For a short diagnostic, select **Limited test** on the server. Choosing an advertised limited server shows the limit field. For manual setup select **Use limited test**. Choose a whole number from 1 to 100 Mbps within the server limit, then **Start limited test**. The default is 1 Mbps for two seconds each way. A capped result cannot establish maximum link speed.
+
+### Finding a server
+
+**Find servers** browses for `_pint-flow._tcp.local.` over IPv4 mDNS on the selected adapter for about four seconds. **Cancel search** stops it. Discovery does not open a TCP connection or take the server's test slot. Choosing a server fills the address and advertised TCP port. Only Start initiates a test. Setup expires after two minutes.
+
+Use a waiting server with discovery enabled, such as the Flow 0.5 implementation. Flow 0.4 does not advertise. If multicast is blocked, the server is on a different VLAN or the list is empty, check the server screen and enter its IPv4 and port manually. If a server has already accepted a test, start it again. Limited servers must allow at least 1 Mbps and two seconds per direction to appear in Desktop.
 
 Use a trusted network. The default port is TCP 5202 and the client cannot verify the server's identity. Select the same mode on both computers. Desktop does not retry or switch to **iPerf3** automatically. Both ends need a build with LAN speed test support. The included wheel supplies the matching client. Use a fresh environment if a different 0.4 build is already installed.
+
+The [server picker](discovery.png) and [speed results](speed-results.png) show the Desktop 1.8.6 panel on macOS with fictional servers and rates.
 
 ## Offline checks
 
 **Run simulation** is a fixed example in memory. It measures no network speed.
 
-Set `PINT_FLOW_OFFLINE=1` before opening Desktop to disable live Flow tests, probes, route checks and listeners. The setting applies to Flow only. Other Desktop tools and the updater have their own behaviour.
+Set `PINT_FLOW_OFFLINE=1` before opening Desktop to disable Flow discovery, live tests, probes, route checks and listeners. The setting applies to Flow only. Other Desktop tools and the updater have their own behaviour.
 
 To check the client without opening Desktop, use the provisioned Python environment with the versions in `requirements.txt`. From the Desktop root run the following.
 
@@ -25,11 +33,11 @@ To check the client without opening Desktop, use the provisioned Python environm
 python -I -B scripts/check_flow_memory.py
 ```
 
-The script sets the Flow offline hold and rejects audited Python socket, resolver and child process operations. It exercises the 0.4 library in memory, fictional interface metadata, headless controls, history and exports. It does not verify native extensions, physical connections, packaged permissions or window rendering. The full suite and field checks below are separate.
+The script sets the Flow offline hold and rejects audited Python socket, resolver and child process operations. It exercises the 0.4 library in memory, fictional interface metadata, DNS-SD records in a zeroconf cache, headless controls, history and exports. Physical connections, packaged permissions and window rendering need separate checks.
 
 ## Import and review
 
-**Flow 0.4 files.** Import a standalone Flow 0.4 JSON result in **Results**. Choose **Native Flow JSON** to preserve the original evidence, including receiver windows, timing uncertainty and any load limits. The [offline example](../../tests/fixtures/flow-04-offline-example.json) is a simulation. Its requested cap is 1 Mbps per direction. The receiver counted 250,000 upload bytes and 248,750 download bytes. These figures describe an in-memory simulation and tell you nothing about available network capacity. Imported settings cannot start a test.
+**Flow 0.4 files.** Import a standalone Flow 0.4 JSON result in **Results**. Choose **Export → Native Flow JSON** to preserve the original evidence, including receiver windows, timing uncertainty and any load limits. The [offline example](../../tests/fixtures/flow-04-offline-example.json) is a simulation. Its requested cap is 1 Mbps per direction. The receiver counted 250,000 upload bytes and 248,750 download bytes. These figures describe an in-memory simulation and tell you nothing about available network capacity. Imported settings cannot start a test.
 
 [Client](client.png) · [Path review](review.png) · [Live interval](running.png) · [Server](server.png) · [Results](results.png)
 
@@ -41,7 +49,7 @@ The screenshots show an earlier macOS source build with a loopback adapter suppl
 2. **1:00, prepare the peer.** On an authorised second laptop, open **PiNT Flow → Server** and select its wired LAN address and port. Choose **iPerf3** and **Timed** in standalone Flow 0.4 or **iPerf3 server → Successive tests** in PiNT Desktop. Press **Start server** and wait for **Ready**. Alternatively, enable an authorised PiNT Hardware listener locally and read its wired test address, port and remaining time. Keep the management hotspot separate. For Wi-Fi testing put the client on the Wi-Fi under test and leave the server wired.
 3. **2:00, review.** In **PiNT Flow → iPerf3 client**, enter the peer's IP or hostname and separate port, usually 5201. Enter IPv6 without brackets, with a local scope such as `fe80::2%en0` where required. Check the source and press **Start**. Pick the resolved destination. For Wi-Fi on Mac, **Device bind** should match the Wi-Fi adapter and **OS source** should match **Bind**. If they differ, cancel and check your selection. The review does not connect to the server.
 4. **3:00, measure.** Press **Start test** only on the authorised path. Quick Test opens two sequential sessions, five seconds of uncapped TCP upload followed by five seconds of reverse download, one stream each. It can occupy available capacity. For a one-off listener choose one direction. **Advanced** supports 1 to 60 seconds, 1 to 8 streams, a reporting interval from 0.25 to 10 seconds within the duration and UDP at 0.01 to 1,000 Mbps total. UDP starts at 1 Mbps, divided across streams. Unsupported options are rejected before load. Use **Stop** at any time.
-5. **4:00, save and stop.** Check each direction's actual duration, role, bytes, path and link warnings. Use **View details**, **Copy summary**, or **Session workbook → Export XLSX**. On the server press **Stop server** and confirm **Stopped**. Export before clearing or quitting. If only upload completed, re-enable the listener, choose **Retry missing** and review the new test. **Run again** restores local settings. Both actions require Start and create a separate run.
+5. **4:00, save and stop.** Check each direction's actual duration, role, bytes, path and link warnings. Use **View details**, **Copy summary**, or **Export → Session workbook → Export XLSX**. On the server press **Stop server** and confirm **Stopped**. Export before clearing or quitting. If only upload completed, re-enable the listener, choose **Retry missing** and review the new test. **Run again** restores local settings. Both actions require Start and create a separate run.
 
 The PiNT Desktop server stops after five minutes even when busy. Sleep counts towards expiry. Changing adapter, losing the bound address, clearing the session or quitting also stops it. An active banner leads back from other tools. Stock listeners allow any reachable client without pairing. TCP control and data use the selected port. UDP tests also need UDP data on that port. The app leaves firewall policy alone. Use **Copy client example** for a stock command, replacing the interface scope on the client if indicated. Listener observations stay separate from client results.
 
@@ -99,6 +107,7 @@ Both workflows run `python scripts/build_iperf.py` before PyInstaller. The Windo
 
 ## File formats and implementation
 
+- `network/flow_discovery.py` uses zeroconf to browse on demand. It reads IPv4, port and test settings from the service records. Results are unverified suggestions. The client checks the adapter and test plan again before connecting.
 - `network/flow_client.py` checks the installed library and accepts only a bounded in-memory profile. It validates both receiver summaries against the interval bytes, durations, timing windows and configured limits before handing a result to the session.
 
 - `pint.py`, `gui/flow_tab.py`, `gui/interface_picker.py` and `gui/port_tab.py` handle navigation, adapter selection, Port ID provenance, status and closure. The icon reuses the existing Monitor artwork with the existing text fallback. `network/flow_engine.py`, `flow_path.py` and `flow_jobs.py` own processes, path evidence and execution.
