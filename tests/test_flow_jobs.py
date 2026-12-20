@@ -195,8 +195,12 @@ class JobTests(unittest.TestCase):
 
 
 class CallbackTests(unittest.TestCase):
-    def test_hidden_or_busy_start_cannot_launch(self):
+    def test_hidden_busy_or_closing_start_cannot_launch(self):
         tab = FlowTab.__new__(FlowTab)
+        tab._closing = False
+        tab._pending, tab._review = "", None
+        tab._view, tab._native_live = "Native", True
+        tab._open_setup = Mock()
         tab.state = SimpleNamespace(flow_busy=False)
         tab._parent = Mock()
         tab._new_job = Mock()
@@ -205,7 +209,14 @@ class CallbackTests(unittest.TestCase):
         tab._parent.winfo_ismapped.return_value = True
         tab.state.flow_busy = True
         tab._begin()
+        tab.state.flow_busy = False
+        tab._closing = True
+        tab._begin()
+        tab._open_setup.assert_not_called()
         tab._new_job.assert_not_called()
+        tab._closing = False
+        tab._begin()
+        tab._open_setup.assert_called_once_with()
 
     def test_same_cancelled_and_changed_picker(self):
         app = PiNTApp.__new__(PiNTApp)
