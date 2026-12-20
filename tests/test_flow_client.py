@@ -56,6 +56,13 @@ class ServerClientTests(unittest.TestCase):
     def job(self):
         return client.NativeJob.server(self.review, self.current)
 
+    def select_speed_test(self):
+        from network.flow_source import prepare
+
+        self.enable_double()
+        plan = self.review.plan
+        self.review = prepare(self.current.return_value, plan.bind, plan.host, str(plan.port), rate="auto")
+
     def response(self, outcome="completed", count=2):
         from flow.model import revision
 
@@ -72,6 +79,24 @@ class ServerClientTests(unittest.TestCase):
             leg.update(observed=peer.copy(), rate_bps=25_000_000, byte_limit=6_250_000)
         return doc
 
+    def speed_response(self, seconds=10.25, outcome="completed", count=2):
+        """Synthetic receiver windows, including the tail in the final window."""
+        doc = self.response(outcome, count)
+        templates, doc["intervals"] = doc["intervals"][::2], []
+        doc.update(elapsed=count * seconds, ended=None, phases=[])
+        for i, (leg, window, total) in enumerate(zip(doc["legs"], templates, doc["summaries"])):
+            start, mbps = i * seconds, (160, 800)[i]
+            leg.update(start=start, end=start + seconds, rate_bps=0, byte_limit=0)
+            leg["receiver_timing"][leg["direction"]]["origin"] = start
+            total.update(mbps=mbps, seconds=seconds, bytes=round(mbps * 125_000 * seconds))
+            for n in range(10):
+                length = seconds - n if n == 9 else 1
+                doc["intervals"].append(dict(window, mbps=mbps, seconds=length,
+                                             bytes=round(mbps * 125_000 * length),
+                                             start=start + n, end=start + n + length,
+                                             start_utc=None, end_utc=None))
+        return doc
+
     def test_hold_or_unavailable_release_blocks_before_adapter_access(self):
         with self.assertRaises(ValueError):
             self.job()
@@ -82,6 +107,8 @@ class ServerClientTests(unittest.TestCase):
                 self.job()
             with patch("flow.native.run_ip", None), self.assertRaisesRegex(ValueError, "unavailable"):
                 self.job()
+            with patch("flow.native.speed_plan", None), self.assertRaisesRegex(ValueError, "unavailable"):
+                self.job()
         self.current.assert_not_called()
         self.preview.assert_not_called()
         self.send.assert_not_called()
@@ -90,6 +117,7 @@ class ServerClientTests(unittest.TestCase):
         self.enable_double()
         self.send.return_value = self.response()
         job = self.job()
+        self.assertEqual(job.planned_seconds, 4)
         self.send.assert_not_called()
         record = job.run()
         self.assertEqual((self.current.call_count, self.preview.call_count), (2, 2))
@@ -104,6 +132,58 @@ class ServerClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             job.run()
         self.assertEqual(self.send.call_count, 1)
+
+    def test_speed_test_uses_actual_receiver_rates_and_tail_without_a_cap(self):
+        from network.flow_exchange import summary
+
+        self.select_speed_test()
+        self.send.return_value = self.speed_response()
+        job = self.job()
+        self.assertEqual(job.planned_seconds, 20)
+        record = job.run()
+        self.send.assert_called_once_with(self.review.plan, job.stop)
+        self.assertEqual([leg.receiver_mbps for leg in record.legs], [160, 800])
+        self.assertEqual(len(record.native["intervals"]), 20)
+        self.assertEqual(record.native["intervals"][-1]["seconds"], 1.25)
+        self.assertIn("800.00 Mbps receiver", summary(record))
+        self.assertNotIn("cap", summary(record))
+        self.assertFalse(record.settings)
+
+    def test_speed_test_keeps_only_complete_legs_when_stopped(self):
+        self.select_speed_test()
+        for outcome in ("partial", "cancelled"):
+            self.send.return_value = self.speed_response(outcome=outcome, count=1)
+            record = self.job().run()
+            self.assertEqual((record.status, len(record.legs)), (outcome, 1))
+            self.assertEqual(record.legs[0].receiver_mbps, 160)
+
+    def test_reject_speed_test_with_wrong_limits_duration_or_windows(self):
+        self.select_speed_test()
+        for change in (
+            lambda d: d["legs"][0].update(rate_bps=1),
+            lambda d: d["legs"][1].update(byte_limit=1),
+            lambda d: d["intervals"].pop(4),
+            lambda d: d["intervals"][6].update(role="sender"),
+            lambda d: d["intervals"][4].update(start=4.1, end=5.1),
+            lambda d: d["intervals"][13].update(bytes=0, mbps=0),
+            lambda d: d["summaries"][0].update(bytes=0, mbps=0),
+        ):
+            doc = self.speed_response()
+            change(doc)
+            self.send.return_value = doc
+            with self.assertRaisesRegex(ValueError, "invalid test evidence"):
+                self.job().run()
+        for seconds in (9.75, 11.25):
+            self.send.return_value = self.speed_response(seconds)
+            with self.assertRaisesRegex(ValueError, "invalid test evidence"):
+                self.job().run()
+
+    def test_numeric_zero_cannot_promote_a_limited_review_to_a_speed_test(self):
+        self.enable_double()
+        self.review = replace(self.review, plan=replace(self.review.plan, rate=0, duration=10))
+        with self.assertRaises(ValueError):
+            self.job()
+        self.send.assert_not_called()
 
     def test_cancel_expiry_hold_or_changed_source_stops_before_transport(self):
         self.enable_double()

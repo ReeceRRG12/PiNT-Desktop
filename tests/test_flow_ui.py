@@ -21,7 +21,7 @@ LOCAL = "/local/iperf3"
 def build_controls(tab, parent):
     for name in ("_engine_label _status _start _stop _import_btn _bind _server_port _policy "
                  "_host _port _source _direction _seconds _interval _protocol _streams _rate "
-                 "_preview _native_note _other _plot _history _again _retry _report _format").split():
+                 "_preview _native_title _native_note _other _plot _history _again _retry _report _format").split():
         setattr(tab, name, Mock())
     tab._progress = {}
     tab._tabs = {key: Mock() for key in _VIEWS}
@@ -338,26 +338,56 @@ class NativeViewTests(unittest.TestCase):
         self.factory.assert_not_called()
         self.assertEqual(form.source.get(), "192.0.2.50")
         self.assertEqual((form.host.get(), form.port.get(), form.rate.get()), ("", "5202", "1"))
+        self.assertFalse(form.limited)
+        form.limits.pack_forget.assert_called_once()
         form.host.set("192.0.2.51")
-        form.rate.set("25")
         with patch.object(self.tab, "_start_native") as start:
             form.submit()
             form.submit()
             start.assert_called_once_with(self.factory.return_value)
         self.factory.assert_called_once()
         review, current = self.factory.call_args.args
-        self.assertEqual((review.plan.bind, review.plan.host, review.plan.rate),
-                         ("192.0.2.50", "192.0.2.51", 25))
+        self.assertTrue(review.automatic)
+        self.assertEqual((review.plan.bind, review.plan.host, review.plan.rate, review.plan.duration),
+                         ("192.0.2.50", "192.0.2.51", 0, 10))
         self.tab.state.selected_iface = "en9"
         current()
         self.snapshot.assert_called_with("en7", native=True)
         self.assertIsNone(self.tab._review)
 
+    def test_limited_diagnostic_needs_explicit_choice_and_start(self):
+        form = self.setup_window()
+        form.host.set("192.0.2.51")
+        form.toggle_mode()
+        self.assertTrue(form.limited)
+        form.start.configure.assert_called_with(text="Start limited test")
+        form.toggle_mode()
+        self.assertFalse(form.limited)
+        form.start.configure.assert_called_with(text="Start speed test")
+        form.toggle_mode()
+        self.factory.assert_not_called()
+        form.rate.set("25")
+        job = self.factory.return_value
+        job.rate_limit, job.planned_seconds = 25, 4
+        with patch.object(self.tab, "_launch") as launch:
+            form.submit()
+            launch.assert_called_once_with("native", job.run)
+        self.tab._native_title.configure.assert_called_with(text="Limited test")
+        self.assertIn("25 Mbps", self.tab._native_note.configure.call_args.kwargs["text"])
+        self.assertEqual(self.tab._seconds_planned, 4)
+        self.tab._stop_active()
+        job.cancel.assert_called_once_with("Stopped by operator.")
+        review, _ = self.factory.call_args.args
+        self.assertFalse(review.automatic)
+        self.assertEqual((review.plan.rate, review.plan.duration), (25, 2))
+
     def test_invalid_test_or_adapter_change_blocks_start(self):
         form = self.setup_window()
+        form.toggle_mode()
         self.assertFalse(form.endpoint_edit("example.test", 15))
         for host, port, rate in (("example.test", "5202", "1"), ("192.0.2.50", "5202", "1"),
-                                 ("192.0.2.51", "5201", "1"), ("192.0.2.51", "5202", "101")):
+                                 ("192.0.2.51", "5201", "1"), ("192.0.2.51", "5202", "101"),
+                                 ("192.0.2.51", "5202", "0"), ("192.0.2.51", "5202", "auto")):
             form.host.set(host)
             form.port.set(port)
             form.rate.set(rate)

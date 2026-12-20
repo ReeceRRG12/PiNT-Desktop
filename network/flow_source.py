@@ -40,6 +40,7 @@ class Review:
     interface: str
     mac: str
     plan: "Plan"
+    automatic: bool = False
 
     def verify(self, snapshot: Snapshot) -> None:
         """Require the same source and reject a destination that has become local."""
@@ -69,6 +70,7 @@ class Review:
 
 
 def prepare(snapshot: Snapshot, source: str, destination: str, port_text: str, rate=1) -> Review:
+    """Only an explicit 'auto' requests a speed test. Zero is never a user rate."""
     available = sources(snapshot)
     if not isinstance(source, str) or source not in available:
         raise SetupError("Choose an available IPv4 source on an active adapter.")
@@ -77,7 +79,8 @@ def prepare(snapshot: Snapshot, source: str, destination: str, port_text: str, r
     port = int(port_text) if isinstance(port_text, str) and re.fullmatch(r"[0-9]{1,5}", port_text) else 0
     if not 1 <= port <= 65535 or port == 5201:
         raise SetupError("Choose a valid native TCP port separate from iPerf3.")
-    if type(rate) is not int or not 1 <= rate <= 100:
+    automatic = type(rate) is str and rate == "auto"
+    if not automatic and (type(rate) is not int or not 1 <= rate <= 100):
         raise SetupError("Choose a whole number from 1 to 100 Mbps.")
 
     try:
@@ -85,10 +88,16 @@ def prepare(snapshot: Snapshot, source: str, destination: str, port_text: str, r
         from flow.model import Plan
 
         if brand.VERSION == "0.4" and native.NAME == "PiNT Flow TCP/1" and native.PORT == 5202:
-            plan = Plan(bind=source, host=destination, port=port, duration=2,
-                        direction="sequential", protocol="TCP", streams=1, rate=rate)
+            if automatic:
+                plan = native.speed_plan(bind=source, host=destination, port=port)
+                if plan != Plan(bind=source, host=destination, port=port, duration=10,
+                                direction="sequential", protocol="TCP", streams=1, rate=0):
+                    raise ValueError
+            else:
+                plan = Plan(bind=source, host=destination, port=port, duration=2,
+                            direction="sequential", protocol="TCP", streams=1, rate=rate)
             native.validate_plan(plan)
-            return Review(snapshot.name, snapshot.mac, plan)
+            return Review(snapshot.name, snapshot.mac, plan, automatic)
     except Exception:
         # Do not expose installation paths or validation input in a UI event.
         pass

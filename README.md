@@ -154,7 +154,7 @@ python pint.py
 ```
 
 Source launches can use an installed iPerf3 or **Advanced → Choose iPerf3**.
-Source builds include the Flow 0.4 library with IP test support. In **Diagnose → PiNT Flow**, choose **Set up test** and enter the address shown by the Flow server. See the [short guide](docs/flow/README.md) for limits and offline checks.
+For a **LAN speed test**, start the matching PiNT Flow server on another computer. In **Diagnose → PiNT Flow → Set up test**, check the selected adapter, enter the server IPv4 address and choose **Start speed test**. Upload and download run for 10 seconds each and can briefly slow other traffic. Use **Stop** at any time. The [short guide](docs/flow/README.md) also covers limited tests and offline checks.
 
 Preferences are written only when Apply Settings is pressed, to
 `~/Library/Application Support/PiNT/settings.json` on macOS or
@@ -162,7 +162,7 @@ Preferences are written only when Apply Settings is pressed, to
 
 ### Test and build
 
-For the [memory-only Flow checks](docs/flow/README.md#native-client-in-memory), use `python -I -B scripts/check_flow_memory.py` in the provisioned environment. This command does not launch Desktop. The wider suite below can run loopback tests.
+For the [memory-only Flow checks](docs/flow/README.md#offline-checks), use `python -I -B scripts/check_flow_memory.py` in the provisioned environment. This command does not launch Desktop. The wider suite below can run loopback tests.
 
 ```sh
 python -m unittest discover -s tests -v

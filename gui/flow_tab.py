@@ -163,8 +163,8 @@ class FlowTab:
         self._say("Ready. No test has started.")
 
     def _native(self, page):
-        _label(page, "Test a PiNT Flow server", 20, t.FG, True)
-        _label(page, "Upload and download   ·   Two seconds each", 15, t.ACCENT, True)
+        self._native_title = _label(page, "PiNT Flow", 20, t.FG, True)
+        _label(page, "Upload then download", 15, t.ACCENT, True)
         self._native_note = _label(page, "", 14, t.FG_MUTED)
 
     def _client(self, page):
@@ -339,10 +339,13 @@ class FlowTab:
             problem = flow_client.server_availability()
         self._native_live = not (problem or engine.offline())
         self._native_job = None if problem or self._native_live else flow_client.NativeJob()
-        message = ("On the other computer, start Flow in IP test mode. "
-                   "Enter its IPv4 address to test upload and download."
+        self._native_title.configure(text="PiNT Flow" if problem else
+                                     "LAN speed test" if self._native_live else "Offline simulation")
+        message = ("On the other computer, start a LAN speed test server in PiNT Flow. "
+                   "Each direction runs for 10 seconds. This can briefly slow other traffic."
                    if self._native_live else
-                   "Offline mode. Run an example in memory at 1 Mbps. No network speed is measured.")
+                   "Offline example in memory at 1 Mbps for two seconds each way. "
+                   "No network speed is measured.")
         self._native_note.configure(text=problem or message, text_color=t.WARNING if problem else t.FG_MUTED)
 
     def _visit(self, name):
@@ -496,7 +499,10 @@ class FlowTab:
             self._say("Session full. Export and clear before another test.", t.WARNING)
             return
         self._native_job = None
-        self._seconds_planned = 4
+        self._seconds_planned = job.planned_seconds
+        if job.rate_limit:
+            self._native_title.configure(text="Limited test")
+            self._native_note.configure(text=f"Up to {job.rate_limit} Mbps for two seconds each way.")
         self._new_job("Native", job)
         self._launch("native", job.run)
 
@@ -734,7 +740,11 @@ class FlowTab:
                     self._say(f"Simulation {exchange.display_status(value)}. No network speed was measured.",
                               t.SUCCESS if value.status == "simulated" else t.WARNING)
                 elif value.status == "completed":
-                    self._say("Test complete. Rates show what each receiver measured.", t.SUCCESS)
+                    speeds = "   ·   ".join(f"{leg.direction.title()} {leg.receiver_mbps:,.2f} Mbps"
+                                            for leg in value.legs)
+                    self._say(speeds, t.SUCCESS)
+                elif value.status == "cancelled":
+                    self._say(job.reason or "Test stopped.", t.WARNING)
                 else:
                     self._say(f"Test {value.status}. Check the address and restart the server.", t.WARNING)
             elif value.status == "completed":
@@ -831,7 +841,8 @@ class FlowTab:
             in_memory = exchange.in_memory(record)
             if in_memory:
                 text += "\nSimulated receiver totals only. No network path or link speed was measured."
-            elif record.engine == "PiNT Flow TCP/1" and not details:
+            elif (record.engine == "PiNT Flow TCP/1" and not details
+                  and record.native.get("config", {}).get("rate")):
                 text += "\nThis test is capped. Maximum link speed is unknown."
             elif record.native:
                 clock = record.native["clock"]
@@ -973,42 +984,63 @@ class FlowTab:
 
 
 class _NativeSetup:
-    """One native server test. Nothing is sent until Start test."""
+    """One native server test. Choosing a mode never starts a transfer."""
+
+    SPEED_NOTE = ("Upload then download for 10 seconds each. "
+                  "This can briefly slow other traffic. Use Stop at any time.")
+    TRUST_NOTE = "Use a trusted network. The server identity is unverified."
 
     def __init__(self, tab, link, sources):
         self.tab, self.link = tab, link
         self.iface = tab.state.selected_iface
         self.opened, self.wall = monotonic(), time()
         self.window = window = ctk.CTkToplevel(tab.root)
-        window.title("PiNT Flow server test")
+        window.title("PiNT Flow")
         window.transient(tab.root)
         window.configure(fg_color=t.BG)
-        window.geometry("560x375")
+        window.geometry("560x410")
         buttons = ctk.CTkFrame(window, fg_color="transparent")
         buttons.pack(side="bottom", fill="x", padx=16, pady=12)
         _button(buttons, "Cancel", tab._dismiss)
-        _button(buttons, "Start test", self.submit, True, "right", 128)
+        self.start = _button(buttons, "Start speed test", self.submit, True, "right", 155)
+        self.switch = _button(buttons, "Use limited test", self.toggle_mode, width=145)
         frame = ctk.CTkScrollableFrame(window, fg_color="transparent")
         frame.pack(fill="both", expand=True, padx=16, pady=8)
-        _label(frame, "Test a PiNT Flow server", 18, t.FG, True)
+        self.title = _label(frame, "LAN speed test", 18, t.FG, True)
         self.source = _field(_row(frame), f"From this computer   ·   {link.name}",
                              sources[0] if len(sources) == 1 else "Choose IPv4",
                              options=list(sources), expand=True)
         row = _row(frame)
         self.host = _field(row, "Server IPv4", expand=True)
         self.port = _field(row, "TCP port", "5202", 88)
-        self.rate = _field(row, "Limit (Mbps)", "1", 100)
-        _label(frame, "Upload then download for two seconds each. Choose 1 to 100 Mbps within "
-               "the server limit. A result at the limit leaves the maximum speed unknown.")
+        self.limited = False
+        self.limits = _row(frame)
+        self.rate = _field(self.limits, "Limit per direction (Mbps)", "1", 180)
+        self.limits.pack_forget()
+        self.note = _label(frame, self.SPEED_NOTE)
         for widget, limit in ((self.host, 15), (self.port, 5), (self.rate, 3)):
             check = window.register(lambda text, size=limit: self.endpoint_edit(text, size))
             widget.configure(validate="key", validatecommand=(check, "%P"))
-        self.status = _label(frame, "Use a trusted network. The server identity is unverified.")
+        self.status = _label(frame, self.TRUST_NOTE)
         window.protocol("WM_DELETE_WINDOW", tab._dismiss)
         window.bind("<Escape>", lambda _: tab._dismiss())
         self.timer = window.after(120_000, self.expire)
         window.grab_set()
         self.host.focus_set()
+
+    def toggle_mode(self):
+        self.limited = not self.limited
+        if self.limited:
+            self.limits.pack(fill="x", pady=4, before=self.note)
+            self.note.configure(text="Select Limited test on the server. Choose 1 to 100 Mbps "
+                                "within its limit. Each direction runs for two seconds.")
+        else:
+            self.limits.pack_forget()
+            self.note.configure(text=self.SPEED_NOTE)
+        self.title.configure(text="Limited test" if self.limited else "LAN speed test")
+        self.switch.configure(text="Use speed test" if self.limited else "Use limited test")
+        self.start.configure(text="Start limited test" if self.limited else "Start speed test")
+        self.status.configure(text=self.TRUST_NOTE, text_color=t.FG_DIM)
 
     def endpoint_edit(self, text, limit):
         allowed = "0123456789." if limit == 15 else "0123456789"
@@ -1035,11 +1067,13 @@ class _NativeSetup:
             if (tab.state.selected_iface != self.iface or engine.offline()
                     or flow_client.server_availability()):
                 raise flow_source.SetupError("Adapter or availability changed. Reopen the test.")
-            rate = self.rate.get()
-            if not rate.isascii() or not rate.isdigit() or len(rate) > 3 or not 1 <= int(rate) <= 100:
-                raise flow_source.SetupError("Choose a whole number from 1 to 100 Mbps.")
-            review = flow_source.prepare(self.link, self.source.get(), self.host.get(), self.port.get(),
-                                         rate=int(rate))
+            rate = "auto"
+            if self.limited:
+                text = self.rate.get()
+                if not text.isascii() or not text.isdigit() or len(text) > 3:
+                    raise flow_source.SetupError("Choose a whole number from 1 to 100 Mbps.")
+                rate = int(text)
+            review = flow_source.prepare(self.link, self.source.get(), self.host.get(), self.port.get(), rate)
             iface = self.iface
             job = flow_client.NativeJob.server(review, lambda: path.snapshot(iface, native=True))
         except Exception as exc:

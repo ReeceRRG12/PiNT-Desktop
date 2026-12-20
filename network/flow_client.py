@@ -54,7 +54,7 @@ def server_availability() -> str:
         return flow_engine.OFFLINE_NOTICE
     try:
         native = _release()
-        if native and callable(getattr(native, "run_ip", None)):
+        if native and all(callable(getattr(native, name, None)) for name in ("run_ip", "speed_plan")):
             from flow import safety
             return flow_engine.OFFLINE_NOTICE if safety.OFFLINE_NOTICE else ""
     except Exception:
@@ -67,25 +67,29 @@ def _require(ok):
         raise ValueError("Unexpected Flow evidence.")
 
 
-def _receiver(direction, leg, summary, windows, rate):
-    """Check each completed receiver leg against its two reported windows."""
-    first, last = windows
+def _receiver(direction, leg, summary, windows, plan):
+    """Reconcile contiguous receiver windows with the reviewed load and duration."""
     timing = leg["receiver_timing"][direction]
+    bps = plan.rate * 1_000_000
     _require(leg["direction"] == direction and leg["repetition"] == 1
-             and leg["rate_bps"] == rate * 1_000_000 and leg["byte_limit"] == rate * 250_000)
+             and type(leg["rate_bps"]) is int and leg["rate_bps"] == bps
+             and type(leg["byte_limit"]) is int and leg["byte_limit"] == bps * plan.duration // 8)
     _require(timing["method"] == "receiver-window" and timing["origin"] == leg["start"]
-             and 0 <= leg["start"] == first["start"] and last["end"] == leg["end"])
-    for row in (summary, first, last):
+             and 0 <= leg["start"] == windows[0]["start"] and windows[-1]["end"] == leg["end"])
+    for row in (summary, *windows):
         _require(row["direction"] == direction and row["role"] == "receiver"
                  and row["repetition"] == 1)
     for row in windows:
         _require(not row["omitted"] and row["timing_source"] == "receiver-window"
                  and row["timing_uncertainty_ms"] == timing["uncertainty_ms"])
-    _require(first["end"] == last["start"] and first["seconds"] == 1
-             and isclose(first["seconds"] + last["seconds"], summary["seconds"])
-             and 1.9 <= summary["seconds"] <= 3
-             and first["bytes"] <= rate * 131_250  # One second plus five 10 ms slots.
-             and 0 < summary["bytes"] == first["bytes"] + last["bytes"] <= leg["byte_limit"])
+    for row, following in zip(windows, windows[1:]):
+        _require(row["seconds"] == 1 and row["end"] == following["start"])
+    _require(isclose(sum(row["seconds"] for row in windows), summary["seconds"])
+             and plan.duration - 0.1 <= summary["seconds"] <= plan.duration + 1
+             and 0 < summary["bytes"] == sum(row["bytes"] for row in windows))
+    if bps:
+        _require(windows[0]["bytes"] <= plan.rate * 131_250  # One second plus five 10 ms slots.
+                 and summary["bytes"] <= leg["byte_limit"])
 
 
 def _result(doc, review=None) -> Run:
@@ -105,7 +109,7 @@ def _result(doc, review=None) -> Run:
     allowed = {success: (2,), "partial": (1, 2), "failed": (0,), "cancelled": (0, 1, 2)}
     count = len(doc["summaries"])
     _require(count in allowed[doc["outcome"]] and len(doc["legs"]) == count
-             and len(doc["intervals"]) == 2 * count)
+             and len(doc["intervals"]) == plan.duration * count)
     if count or "observed" in doc or "path" in doc:
         path = doc["path"]
         _require(path["family"] == "IPv4" and path["source"] == plan.bind
@@ -121,7 +125,8 @@ def _result(doc, review=None) -> Run:
     record = read_native(doc)
     for i, leg in enumerate(doc["legs"]):
         _require(leg["observed"] == doc["observed"])
-        _receiver(plan.legs[i], leg, doc["summaries"][i], doc["intervals"][2*i:2*i+2], plan.rate)
+        start = i * plan.duration
+        _receiver(plan.legs[i], leg, doc["summaries"][i], doc["intervals"][start:start + plan.duration], plan)
         if live:
             record.adapter = review.interface
             record.legs[i].local, record.legs[i].remote = plan.bind, plan.host
@@ -160,9 +165,18 @@ class NativeJob:
 
         _require(type(self._review) is Review)
         snapshot, plan = self._current(), self._review.plan
-        _require(self._review == prepare(snapshot, plan.bind, plan.host, str(plan.port), plan.rate))
+        rate = "auto" if self._review.automatic else plan.rate
+        _require(self._review == prepare(snapshot, plan.bind, plan.host, str(plan.port), rate))
         native.validate_plan(plan)
         self._review.check_local(snapshot)
+
+    @property
+    def planned_seconds(self):
+        return 2 * self._review.plan.duration if self._review is not None else 4
+
+    @property
+    def rate_limit(self):
+        return self._review.plan.rate if self._review is not None else None
 
     def cancel(self, reason="Stopped by operator."):
         with self._lock:

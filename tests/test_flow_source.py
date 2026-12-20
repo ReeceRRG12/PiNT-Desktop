@@ -98,9 +98,27 @@ class SourceTests(unittest.TestCase):
             plan = prepare(LINK, SECOND, SERVER, "5202", rate=rate).plan
             self.assertEqual((plan.rate, plan.direction, plan.duration, plan.streams),
                              (rate, "sequential", 2, 1))
-        for rate in (True, 0, -1, 101, 1.0, 1.5, "1", None):
+        for rate in (True, False, 0, -1, 101, 1.0, 1.5, "0", "1", "AUTO", " auto", None):
             with self.subTest(rate=rate), self.assertRaises(ValueError):
                 prepare(LINK, SECOND, SERVER, "5202", rate=rate)
+        self.preview.assert_not_called()
+
+    def test_speed_test_requires_explicit_auto_and_exact_factory_settings(self):
+        from flow import native
+        from flow.model import Plan
+
+        limited = prepare(LINK, FIRST, SERVER, "5202")
+        self.assertFalse(limited.automatic)
+        self.assertEqual((limited.plan.rate, limited.plan.duration), (1, 2))
+        with patch.object(native, "speed_plan", wraps=native.speed_plan) as factory:
+            review = prepare(LINK, FIRST, SERVER, "5300", rate="auto")
+            factory.assert_called_once_with(bind=FIRST, host=SERVER, port=5300)
+        self.assertTrue(review.automatic)
+        self.assertEqual(review.plan, Plan(bind=FIRST, host=SERVER, port=5300, duration=10,
+                                           rate=0, direction="sequential", protocol="TCP", streams=1))
+        for factory in (None, lambda **kwargs: limited.plan):
+            with patch.object(native, "speed_plan", factory), self.assertRaises(ValueError):
+                prepare(LINK, FIRST, SERVER, "5202", rate="auto")
         self.preview.assert_not_called()
 
     def test_verify_rechecks_identity_source_and_destination(self):
