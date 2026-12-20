@@ -112,7 +112,8 @@ def build():
         shutil.copy2(src / "src" / binary, folder / binary)
     engine = folder / binary
     if not windows:
-        subprocess.run(["lipo", "-verify_arch", machine, engine], check=True)
+        # Apple cctools treats every argument after -verify_arch as an architecture.
+        subprocess.run(["lipo", engine, "-verify_arch", machine], check=True)
         linked = subprocess.check_output(["otool", "-L", engine], text=True)
         for library in linked.splitlines()[1:]:
             if not library.strip().startswith(("/usr/lib/", "/System/Library/")):
