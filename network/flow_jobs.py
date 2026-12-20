@@ -1,6 +1,7 @@
 """Review and execute a single, explicitly authorised Flow job. No Tk calls."""
 
 from dataclasses import asdict, dataclass
+from ipaddress import ip_address
 from threading import Event, Thread
 from time import monotonic
 
@@ -46,6 +47,13 @@ class Review:
     destination: str
     route: str
 
+    @property
+    def local_target(self):
+        # A listener on our own Ethernet or Wi-Fi address bypasses that link.
+        # Explicit loopback tests can still verify their loopback sockets.
+        return (not ip_address(self.destination).is_loopback
+                and path.address_matches(self.destination, self.link))
+
     def warning(self):
         if not self.plan.source:
             return "OS route selected. No adapter bind or switch association."
@@ -53,6 +61,8 @@ class Review:
             return "OS route unavailable. Path cannot be verified."
         if not path.same_address(self.route, self.plan.source):
             return "OS source differs. Correct the adapter or explicitly select OS route."
+        if self.local_target:
+            return "This address belongs to this computer. Use a second device to test the network."
         if self.link.up is None:
             return "Link state unavailable. Adapter verification is limited."
         return ""
@@ -65,7 +75,9 @@ class Review:
 
 def prepare(binary, iface, plan):
     """Pin every candidate. Never probe the listener or silently change bind."""
-    link = path.snapshot(iface)
+    # An unbound socket can leave by a different adapter. Do not attribute
+    # the picker's link or Port ID to traffic using the OS route.
+    link = path.snapshot(iface) if plan.source else path.Snapshot()
     if plan.source and plan.source not in link.addresses:
         raise ValueError("Source address unavailable. Change adapter or choose OS route.")
     reviews = []
@@ -100,16 +112,20 @@ class Job:
         while not done.wait(0.5):
             if self.stop.is_set():
                 break
-            now = path.snapshot(self.iface)
-            if path.context(previous, now)["counter_reset"]:
-                self._counter_reset = True
-            previous = now
-            self.attachment.check(now)
-            if source and (not path.address_matches(source, now) or
-                           (before.name, before.mac) != (now.name, now.mac)):
-                self.cancel("Bound address lost. Check the link and start again.")
-            elif review and (path.changed(before, now) or
-                             path.route(review.destination, review.plan.port) != review.route):
+            link_changed = False
+            if source:
+                now = path.snapshot(self.iface)
+                if path.context(previous, now)["counter_reset"]:
+                    self._counter_reset = True
+                previous = now
+                self.attachment.check(now)
+                if (not path.address_matches(source, now) or
+                        (before.name, before.mac) != (now.name, now.mac)):
+                    self.cancel("Bound address lost. Check the link and start again.")
+                    break
+                link_changed = path.changed(before, now)
+            if review and (link_changed or
+                           path.route(review.destination, review.plan.port) != review.route):
                 self.cancel("Link or route changed. Review the path and start again.")
 
     def _execute(self, args, before, source, timeout, review=None):
@@ -143,8 +159,8 @@ class Job:
         plan, destination = review.plan, review.destination
         start, stamp = monotonic(), utc_now()
         self.emit("direction", direction)
-        before = path.snapshot(self.iface)
-        port_id = self.attachment.check(before)
+        before = path.snapshot(self.iface) if plan.source else review.link
+        port_id = self.attachment.check(before) if plan.source else None
         route = path.route(destination, plan.port)
         leg = Leg(direction=direction, protocol=plan.protocol, status="failed")
         if plan.source and route and not path.same_address(plan.source, route):
@@ -168,7 +184,7 @@ class Job:
                 leg.warnings.append(result.message or "Check the endpoint and server lifetime.")
             if result.stderr.strip() and result.status == "completed":
                 leg.warnings.append(result.stderr.strip()[:500])
-        after = path.snapshot(self.iface)
+        after = path.snapshot(self.iface) if plan.source else before
         leg.started, leg.ended, leg.elapsed = stamp, utc_now(), monotonic() - start
         changed = (path.changed(before, after) or path.changed(review.link, before)
                    or path.route(destination, plan.port) != review.route or route != review.route)
@@ -178,22 +194,24 @@ class Job:
             leg.warnings.append(self.reason)
             if leg.status != "completed":
                 leg.status = "cancelled"
-        if review.warning():
-            leg.warnings.append(review.warning())
+        if warning := review.warning():
+            leg.warnings.append(warning)
         if (plan.source and leg.local and leg.local != plan.source.partition("%")[0]
                 and not path.same_address(leg.local, plan.source)):
             self.cancel("Observed source differs from the requested bind.")
             leg.warnings.append(self.reason)
-        verified = bool(plan.source and before.up and not changed and not self.reason
+        use_link = bool(plan.source) and not review.local_target
+        verified = bool(use_link and before.up and not changed and not self.reason
                         and path.same_address(plan.source, route)
                         and path.same_address(leg.local, plan.source)
                         and path.same_address(leg.remote, destination))
-        leg.context = dict(path.context(before, after, self._counter_reset), verified=verified, route=route,
+        link = path.context(before, after, self._counter_reset) if use_link else {}
+        leg.context = dict(link, verified=verified, route=route,
                            bind=plan.source, family="IPv6" if ":" in destination else "IPv4",
                            destination=destination, offset_s=offset)
-        if leg.context["counter_reset"]:
+        if leg.context.get("counter_reset"):
             leg.warnings.append("Counter reset or wrap. Interface deltas unavailable.")
-        if changed or (self.reason and "link" in self.reason.lower()):
+        if use_link and (changed or (self.reason and "link" in self.reason.lower())):
             leg.context["link_changed"] = True
         if not verified:
             leg.warnings.append("Selected adapter unverified.")

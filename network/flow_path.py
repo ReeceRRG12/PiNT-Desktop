@@ -286,10 +286,11 @@ def changed(before, after):
 
 
 def context(before, after, reset_seen=False):
-    common = before.counters.keys() & after.counters.keys()
+    same_adapter = (before.name, before.mac) == (after.name, after.mac)
+    common = before.counters.keys() & after.counters.keys() if same_adapter else set()
     reset = reset_seen or (any(after.counters[k] < before.counters[k] for k in common) if common else None)
     deltas = {k: after.counters[k] - before.counters[k]
-              if k in common and not reset and before.name == after.name else None for k in _COUNTERS}
+              if k in common and not reset else None for k in _COUNTERS}
     return dict(adapter=before.name, link_start_utc=before.utc, link_end_utc=after.utc,
                 link_up=before.up, link_mbps=before.speed_mbps, duplex=before.duplex,
                 link_changed=changed(before, after), counter_reset=reset, **deltas)

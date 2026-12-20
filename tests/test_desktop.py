@@ -85,6 +85,14 @@ class TerminalTests(unittest.TestCase):
 
 
 class AdapterAndExportTests(unittest.TestCase):
+    @patch("gui.interface_picker._enumerate_interfaces", return_value=[])
+    def test_empty_picker_cannot_switch_an_existing_selection_to_auto(self, _enumerate):
+        from gui.interface_picker import InterfacePicker
+        self.assertTrue(InterfacePicker(None, force=True).cancelled)
+        initial = InterfacePicker(None)
+        self.assertFalse(initial.cancelled)
+        self.assertIsNone(initial.result)
+
     def test_picker_keeps_unassigned_link_but_orders_active_ip_first(self):
         from gui.interface_picker import _enumerate_interfaces
         interfaces = {

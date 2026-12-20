@@ -54,8 +54,14 @@ class ReleaseTests(unittest.TestCase):
     @patch.object(updater, "APP_VERSION", "1.8.0-beta.1")
     def test_beta_can_upgrade_to_matching_stable_without_downgrading(self):
         self.assertIsNone(updater.parse_release(release_data("1.7.1"), "win32", "AMD64"))
-        result = updater.parse_release(release_data("1.8.0"), "win32", "AMD64")
-        self.assertEqual(result.version, "1.8.0")
+        for system, machine, suffix in (
+            ("win32", "AMD64", "windows-x64.exe"),
+            ("darwin", "arm64", "macos-arm64.zip"),
+            ("darwin", "x86_64", "macos-x64.zip"),
+        ):
+            with self.subTest(system=system, machine=machine):
+                result = updater.parse_release(release_data("1.8.0"), system, machine)
+                self.assertEqual(result.filename, f"PiNT-1.8.0-{suffix}")
 
     @patch.object(updater, "APP_VERSION", "1.8.0")
     def test_equal_and_older_releases_are_ignored(self):

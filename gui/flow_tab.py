@@ -17,6 +17,7 @@ from network.flow_jobs import Job, Plan, prepare
 from network.flow_native import save_native
 
 _OS = "Use OS route"
+_UNAVAILABLE = "Unavailable"
 _DIRECTIONS = {"Quick Test": "sequential", "Upload only": "upload", "Download only": "download"}
 _VIEWS = ("Client", "Server", "Results")
 
@@ -196,7 +197,7 @@ class FlowTab:
     def _server(self, page):
         _label(page, "Temporary server", 18, t.FG, True)
         form = _row(page)
-        self._bind = _field(form, "Local bind address", options=["Unavailable"], expand=True)
+        self._bind = _field(form, "Local bind address", options=[_UNAVAILABLE], expand=True)
         self._server_port = _field(form, "Port", "5201", 76)
         self._policy = _field(form, "Five-minute limit", width=165,
                               options=["Successive tests", "One-off test"])
@@ -266,8 +267,10 @@ class FlowTab:
 
     def _refresh_sources(self, reset=False):
         link = path.snapshot(self.state.selected_iface)
-        for control, choices in ((self._source, [*link.addresses, _OS]),
-                                 (self._bind, list(link.addresses) or ["Unavailable"])):
+        # Losing a selected adapter must never silently opt into another route.
+        binds = list(link.addresses) or [_UNAVAILABLE]
+        sources = [*binds, _OS] if self.state.selected_iface else [_OS]
+        for control, choices in ((self._source, sources), (self._bind, binds)):
             old = control.get()
             control.configure(values=choices)
             if reset or old not in choices or (old == _OS and not hasattr(self, "_link")):
@@ -389,6 +392,8 @@ class FlowTab:
             if len(self.session.flow_runs) >= exchange.MAX_RUNS:
                 raise ValueError("Session full. Export and clear before starting a new test.")
             source = self._source.get()
+            if source == _UNAVAILABLE:
+                raise ValueError("No address on the selected adapter. Change adapter or select Use OS route.")
             plan = Plan(path.validate_target(self._host.get()), _port(self._port),
                         "" if source == _OS else source, **self._options())
             binary, iface = self._binary, self.state.selected_iface
@@ -621,6 +626,10 @@ class FlowTab:
                 metric.configure(text="Pending")
                 note.configure(text="No measurement yet")
             self._say("Session cleared.")
+        elif len(self._selection) == len(self.session.flow_runs):
+            # Flow history only grows between clears. Other tools also notify
+            # this listener and must leave the selected run and details alone.
+            return
         self._selection = {}
         for i, run in reversed(list(enumerate(self.session.flow_runs, 1))):
             origin = "SIMULATED" if run.native.get("source") == "simulated" else run.origin

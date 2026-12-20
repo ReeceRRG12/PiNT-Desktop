@@ -11,7 +11,9 @@ from openpyxl import load_workbook
 
 from exporter import export_arp_xlsx, export_csv, export_xlsx
 from gui.export_tab import ExportTab
+from gui.flow_tab import FlowTab
 from network.flow_exchange import load, rows
+from network.flow_path import Snapshot
 from network.flow_records import Leg, Run
 from session import SessionManager
 
@@ -37,6 +39,13 @@ def export_panel(session):
     panel._result_label = Mock()
     session.register_listener(panel.refresh)
     return panel
+
+
+def menu(value):
+    control = Mock()
+    control.set.side_effect = lambda selected: setattr(control.get, "return_value", selected)
+    control.set(value)
+    return control
 
 
 class FlowSessionTests(unittest.TestCase):
@@ -108,6 +117,53 @@ class FlowSessionTests(unittest.TestCase):
         status = self.panel._status.configure.call_args.kwargs["text"]
         for label in ("1 port scan", "1 IP snapshot", "1 mDNS scan", "2 Flow records"):
             self.assertIn(label, status)
+
+    def test_non_flow_results_preserve_selected_run_and_details(self):
+        tab = FlowTab.__new__(FlowTab)
+        tab.session, tab._epoch = self.session, self.session.generation
+        tab._selection, tab._history, tab._select = {}, menu("No results"), Mock()
+        self.session.register_listener(tab._session_change)
+        older, newer = quick_test(), quick_test()
+        self.session.add_flow([older, newer], tab._epoch)
+        self.assertIs(tab._selection[tab._history.get()], newer)
+        tab._history.set(next(name for name, run in tab._selection.items() if run is older))
+        tab._select.reset_mock()
+        self.session.add_port_scan({"name": "switch.invalid"})
+        self.session.add_ip_snapshot({"ip": "192.0.2.4"}, [])
+        self.session.add_mdns_scan([{"friendly": "Printer"}])
+        self.assertIs(tab._selection[tab._history.get()], older)
+        tab._select.assert_not_called()
+        newest = quick_test()
+        self.session.add_flow([newest], tab._epoch)
+        self.assertIs(tab._selection[tab._history.get()], newest)
+        tab._select.assert_called_once_with()
+
+    @patch("gui.flow_tab.path.snapshot")
+    def test_lost_bind_requires_explicit_os_route(self, snapshot):
+        tab = FlowTab.__new__(FlowTab)
+        tab.state = SimpleNamespace(selected_iface="en7", flow_busy=False)
+        tab._source, tab._bind = menu("Use OS route"), menu("Unavailable")
+        tab._example_text = Mock()
+        snapshot.return_value = Snapshot("en7", ("192.0.2.7",), True)
+        tab._refresh_sources()
+        self.assertEqual(tab._source.get(), "192.0.2.7")
+        snapshot.return_value = Snapshot("en7", (), False)
+        tab._refresh_sources()
+        tab._source.configure.assert_called_with(values=["Unavailable", "Use OS route"])
+        self.assertEqual(tab._source.get(), "Unavailable")
+        tab._parent, tab._binary, tab.session = Mock(), Mock(), self.session
+        tab._pending, tab._review, tab._view = "", None, "Client"
+        tab._say, tab._launch = Mock(), Mock()
+        tab._begin()
+        tab._launch.assert_not_called()
+        self.assertIn("Use OS route", tab._say.call_args.args[0])
+        tab._source.set("Use OS route")
+        tab._refresh_sources()
+        self.assertEqual(tab._source.get(), "Use OS route")
+        tab.state.selected_iface = None
+        tab._refresh_sources(reset=True)
+        tab._source.configure.assert_called_with(values=["Use OS route"])
+        self.assertEqual(tab._source.get(), "Use OS route")
 
     def test_workbook_round_trip_empty_flow_only_and_mixed(self):
         base = ["Port Scans", "IP Snapshots", "mDNS Discoveries"]

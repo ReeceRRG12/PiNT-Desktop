@@ -115,6 +115,8 @@ class InterfacePicker:
         self._interfaces = _enumerate_interfaces()
 
         if not self._interfaces:
+            # No choice was made. Keep an existing selection on Change.
+            self.cancelled = force
             return
 
         if not force:

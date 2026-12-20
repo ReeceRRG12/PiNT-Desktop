@@ -6,7 +6,7 @@ import unittest
 from uuid import uuid4
 
 from gui.flow_tab import FlowTab
-from network import flow_engine as engine, flow_path as path
+from network import flow_engine as engine, flow_exchange, flow_path as path
 from network.flow_records import Leg, Run
 from network.flow_jobs import Job, Plan, Review, prepare
 from pint import PiNTApp
@@ -46,14 +46,33 @@ class JobTests(unittest.TestCase):
         self.assertIn("differs", review.warning())
         self.job.client(review, self.endpoint)
         self.launch.assert_not_called()
+        self.snapshot.reset_mock()
+        self.snapshot.return_value = replace(LINK, counters={"dropin": 8})
         review, = prepare(BINARY, "en4", replace(PLAN, source=""))
+        self.assertNotIn("en4", review.describe())
         job = Job(BINARY, "en4", self.attach, Mock())
         result = job.client(review, self.endpoint)
         self.assertEqual(result.status, "completed")
         self.assertNotIn("-B", self.launch.call_args.args[0])
+        self.assertEqual(result.adapter, "")
+        self.snapshot.assert_not_called()
+        self.assertNotIn("link unchanged", flow_exchange.summary(result, redacted=True))
         for leg in result.legs:
             self.assertFalse(leg.context["verified"])
-            self.assertNotIn("switch", leg.context)
+            self.assertEqual(leg.context["route"], "192.0.2.20")
+            for key in ("switch", "adapter", "link_mbps", "link_up", "dropin", "link_changed"):
+                self.assertNotIn(key, leg.context)
+
+    def test_os_route_watches_route_but_ignores_unused_adapter(self):
+        review, = prepare(BINARY, "en4", replace(PLAN, source=""))
+        self.snapshot.return_value = replace(LINK, up=False, addresses=())
+        self.route.side_effect = [SOURCE, "192.0.2.20"]
+        tick = Mock()
+        tick.wait.side_effect = [False, False, True]
+        self.job._watch(tick, review.link, "", review)
+        self.assertTrue(self.job.stop.is_set())
+        self.assertEqual(self.route.call_count, 3)
+        self.snapshot.assert_not_called()
 
     def test_previously_verified_leg_survives_cable_loss_between_legs(self):
         self.attach.record(self.fresh_link, dict(name="Switch", protocol="LLDP", port="1"))
@@ -65,6 +84,20 @@ class JobTests(unittest.TestCase):
         self.assertTrue(result.legs[1].context["link_changed"])
         self.assertNotIn("switch", result.legs[1].context)
         self.launch.assert_called_once()
+
+    def test_own_ethernet_address_cannot_verify_a_switch_path(self):
+        self.attach.record(self.fresh_link, dict(name="Switch", protocol="LLDP", port="1"))
+        review, = prepare(BINARY, "en4", replace(PLAN, host=SOURCE, direction="upload"))
+        self.assertIn("second device", review.warning())
+        with patch("network.flow_jobs.parse_leg", return_value=Leg(
+                direction="upload", protocol="TCP", local=SOURCE, remote=SOURCE)):
+            result = self.job.client(review, self.endpoint)
+        self.assertEqual(result.status, "completed")
+        leg, = result.legs
+        self.assertFalse(leg.context["verified"])
+        self.assertNotIn("switch", leg.context)
+        self.assertNotIn("link_mbps", leg.context)
+        self.assertIn("second device", flow_exchange.summary(result))
 
     def test_route_changes_during_first_leg_suppress_second(self):
         self.route.side_effect = [SOURCE, "192.0.2.20"]

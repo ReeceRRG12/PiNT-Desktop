@@ -195,7 +195,7 @@ def parse_interval(line):
     return None
 
 
-def _totals(end):
+def _totals(end, protocol):
     # Explicit aggregate names identify the measurement. A "sender" flag on
     # these objects can instead describe which side ran the command.
     sent = _dict(end.get("sum_sent", {}))
@@ -208,11 +208,11 @@ def _totals(end):
             stream = _dict(streams[0])
             sent = _dict(stream.get("sender", {}))
             received = _dict(stream.get("receiver", {}))
-        # Legacy UDP reports may have just one total. Do not relabel
-        # client-sent bytes as bytes delivered at the remote endpoint.
+        # Legacy UDP sum mixes sent bytes with receiver diagnostics. Its
+        # sender flag identifies the reporting side even on a reverse test.
         legacy = _dict(end.get("sum", {}))
         if legacy and "sender" in legacy:
-            if _flag(legacy["sender"]):
+            if _flag(legacy["sender"]) or protocol == "UDP":
                 sent = sent or legacy
             else:
                 received = received or legacy
@@ -271,7 +271,11 @@ def parse_leg(raw: str, direction: str = "") -> Leg:
     if stamp is not None:
         leg.started = datetime.fromtimestamp(stamp, timezone.utc).isoformat().replace("+00:00", "Z")
 
-    sent, received = _totals(end)
+    sent, received = _totals(end, protocol)
+    if leg.role == "server" and direction == "download":
+        # The server writes its report before receiving the client's totals.
+        # Its remote receiver placeholder can have a full duration and zero bytes.
+        received = {}
     leg.seconds, leg.receiver_bytes, leg.receiver_mbps = _rate(received)
     sent_seconds, sent_bytes, sent_rate = _rate(sent)
     if leg.receiver_mbps is None:
@@ -281,14 +285,21 @@ def parse_leg(raw: str, direction: str = "") -> Leg:
             leg.status = "failed"
             leg.warnings.append("No usable measured duration and throughput.")
     if protocol == "TCP" and not _flag(sent.get("omitted", False)):
-        leg.retransmits = _metric(sent, "retransmits", MAX_COUNT, True)
+        # iPerf3 uses -1 when the sender cannot report retransmissions.
+        if sent.get("retransmits") != -1:
+            leg.retransmits = _metric(sent, "retransmits", MAX_COUNT, True)
     elif protocol == "UDP" and not _flag(received.get("omitted", False)):
         leg.packets = _metric(received, "packets", MAX_COUNT, True)
         leg.lost_packets = _metric(received, "lost_packets", MAX_COUNT, True)
         leg.loss_percent = _metric(received, "lost_percent", 100)
-        if leg.packets is not None and leg.lost_packets is not None:
-            if leg.lost_packets > leg.packets:
+        if leg.packets is not None:
+            if leg.lost_packets is not None and leg.lost_packets > leg.packets:
                 raise ValueError("Invalid iPerf3 packet counts.")
-            leg.loss_percent = 100 * leg.lost_packets / leg.packets if leg.packets else None
+            # iPerf3 may use the sender packet total for its percentage while
+            # sum_received.packets is the receiver's sequence count.
+            if not leg.packets:
+                leg.loss_percent = None
+            elif leg.loss_percent is None and leg.lost_packets is not None:
+                leg.loss_percent = 100 * leg.lost_packets / leg.packets
         leg.jitter_ms = _metric(received, "jitter_ms", MAX_SECONDS * 1000)
     return leg

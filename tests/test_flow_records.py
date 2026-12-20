@@ -53,6 +53,15 @@ class StockTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_leg(leg.raw, "download")
 
+    def test_unavailable_tcp_retransmits_preserve_receiver_measurement(self):
+        doc = report(reverse=True)
+        doc["end"]["sum_sent"]["retransmits"] = -1
+        leg = parse_leg(json.dumps(doc))
+        self.assertEqual((leg.receiver_mbps, leg.retransmits), (100, None))
+        doc["end"]["sum_sent"]["retransmits"] = -2
+        with self.assertRaises(ValueError):
+            parse_leg(json.dumps(doc))
+
     def test_sender_only_and_missing_metrics(self):
         doc = report()
         doc["end"]["sum_received"] = {"bytes": 0, "seconds": 0}
@@ -79,7 +88,7 @@ class StockTests(unittest.TestCase):
         self.assertEqual([s["omitted"] for s in leg.intervals], [True, False])
         self.assertEqual(leg.intervals[1]["role"], "receiver")
 
-    def test_udp_receiver_loss_jitter_and_single_total(self):
+    def test_udp_receiver_loss_jitter_and_missing_percentage(self):
         doc = report()
         doc["start"]["test_start"]["protocol"] = "UDP"
         rx = dict(bytes=500_000, seconds=4, sender=False, packets=20,
@@ -88,15 +97,44 @@ class StockTests(unittest.TestCase):
         leg = parse_leg(json.dumps(doc))
         self.assertEqual((leg.receiver_mbps, leg.loss_percent, leg.jitter_ms), (1, 5, 0.25))
         self.assertIsNone(leg.retransmits)
-        doc["end"] = {"sum": rx}
-        self.assertEqual(parse_leg(json.dumps(doc)).receiver_mbps, 1)
-        rx["sender"] = True
-        old = parse_leg(json.dumps(doc))
-        self.assertEqual(old.sender_mbps, 1)
-        self.assertIsNone(old.loss_percent)
-        rx.update(sender=False, lost_packets=21)
+        rx.update(lost_packets=21)
         with self.assertRaises(ValueError):
             parse_leg(json.dumps(doc))
+
+    def test_udp_reported_loss_uses_sender_total_when_counts_differ(self):
+        doc = report()
+        doc["start"]["test_start"]["protocol"] = "UDP"
+        doc["end"]["sum_sent"]["packets"] = 100
+        rx = doc["end"]["sum_received"]
+        rx.update(packets=90, lost_packets=10, lost_percent=10)
+        leg = parse_leg(json.dumps(doc))
+        self.assertEqual((leg.packets, leg.lost_packets, leg.loss_percent), (90, 10, 10))
+        rx.update(packets=0, lost_packets=0, lost_percent=0, bytes=0)
+        self.assertIsNone(parse_leg(json.dumps(doc)).loss_percent)
+
+    def test_legacy_udp_sum_uses_sent_bytes_in_both_directions(self):
+        for reverse in (False, True):
+            with self.subTest(reverse=reverse):
+                doc = report(reverse=reverse)
+                doc["start"]["test_start"]["protocol"] = "UDP"
+                doc["end"] = {"sum": dict(bytes=500_000, seconds=4, sender=not reverse,
+                                          packets=20, lost_packets=1, jitter_ms=0.25)}
+                leg = parse_leg(json.dumps(doc))
+                self.assertEqual(leg.sender_mbps, 1)
+                self.assertIsNone(leg.receiver_mbps)
+                self.assertIsNone(leg.loss_percent)
+                self.assertIsNone(leg.jitter_ms)
+
+    def test_reverse_server_receiver_placeholder_is_not_zero_throughput(self):
+        doc = report(reverse=True)
+        doc["end"]["sum_received"].update(bytes=0, bits_per_second=0)
+        self.assertEqual(parse_leg(json.dumps(doc)).receiver_mbps, 0)
+        doc["start"]["accepted_connection"] = {"host": "192.0.2.2"}
+        leg = parse_leg(json.dumps(doc))
+        self.assertEqual((leg.role, leg.direction, leg.sender_mbps), ("server", "download", 104))
+        self.assertIsNone(leg.receiver_mbps)
+        self.assertIsNone(leg.receiver_bytes)
+        self.assertIn("Receiver throughput unavailable.", leg.warnings)
 
     def test_no_single_socket_claim_for_multiple_sources(self):
         doc = report()
