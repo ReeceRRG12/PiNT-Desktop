@@ -9,6 +9,8 @@ from time import monotonic
 from network import flow_engine as engine, flow_path as path
 from network.flow_records import Leg, Run, parse_interval, parse_leg, utc_now
 
+WINDOWS_UDP_NOTE = "Use one UDP stream with a Windows server. Parallel UDP can time out."
+
 
 @dataclass(frozen=True)
 class Plan:
@@ -26,13 +28,18 @@ class Plan:
     def directions(self):
         return ("upload", "download") if self.direction == "sequential" else (self.direction,)
 
+    @property
+    def parallel_udp(self):
+        return self.protocol == "UDP" and self.streams > 1
+
     def describe(self):
         direction = ("Quick Test   ·   Upload then download   ·   Two connections"
                      if self.direction == "sequential" else self.direction.title() + " only")
         load = (f"UDP at {self.rate:g} Mbps total" if self.protocol == "UDP"
                 else "Uncapped TCP can occupy available capacity")
         return (f"{direction}\n{self.seconds} s per direction   ·   {self.streams} "
-                f"stream{'s' if self.streams != 1 else ''}   ·   {load}")
+                f"stream{'s' if self.streams != 1 else ''}   ·   {load}"
+                + (f"\n{WINDOWS_UDP_NOTE}" if self.parallel_udp else ""))
 
     def args(self, binary, destination, direction, *, device=""):
         if not 0.25 <= self.interval <= min(self.seconds, 10):
@@ -199,6 +206,8 @@ class Job:
             else:
                 leg.status = result.status
                 leg.warnings.append(result.message or "Check the endpoint and server lifetime.")
+                if plan.parallel_udp and result.status == "expired":
+                    leg.warnings.append(WINDOWS_UDP_NOTE)
             if result.stderr.strip() and result.status == "completed":
                 leg.warnings.append(result.stderr.strip()[:500])
         after = path.snapshot(self.iface) if plan.source else before

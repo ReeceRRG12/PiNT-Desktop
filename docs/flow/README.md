@@ -18,6 +18,7 @@ The PiNT Desktop server stops after five minutes even when busy. Sleep counts to
 
 ## Reading the evidence
 
+- **Use one UDP stream with a Windows server.** In Windows loopback tests the bundled iPerf3 3.22.2 server stalled with two UDP streams, including reverse mode. One stream worked. Desktop warns when you choose parallel UDP. It keeps the requested stream count and never retries automatically. If the test times out, check the listener and set **Advanced → Streams** to **1** before retrying. Quick Test uses TCP.
 - On macOS the bundled client binds both the source address and the selected device. Desktop checks the OS route through that device before and during each direction and again at the end. A missing route or a different source blocks the test. This leaves the Mac's default route unchanged. Other platforms and local engines without `--bind-dev` use the ordinary route check.
 - **Verified** means the selected adapter was up, the predicted OS source agreed with the bind, and iPerf3 reported matching socket addresses with no observed path change. This checks local evidence only. A matching address cannot prove every hop or exclude a brief reconnection between samples.
 - If the selected adapter has no usable address, change adapter or explicitly choose **Use OS route**. OS-routed results are unverified and omit the selected adapter’s counters and switch details. Tests against the adapter’s own Ethernet or Wi-Fi address cannot verify a physical link. Use a second device for field measurements.
@@ -52,7 +53,7 @@ ENGINE="$T/extracted/PiNT.app/Contents/Frameworks/engine/iperf3"
 PINT_TEST_IPERF3="$ENGINE" PINT_TEST_FLOW_EXPORTS="$T" python -m unittest discover -s tests -v
 ```
 
-Set `PINT_TEST_IPERF3` only to a trusted absolute executable path. The ten opt-in tests allocate private loopback ports and stop their own processes. The optional export directory must exist. The separate consumer check ran in the reference environment with bytecode writing disabled.
+Set `PINT_TEST_IPERF3` only to a trusted absolute executable path. The eleven opt-in tests allocate private loopback ports and stop their own processes. A single-stream UDP transfer must succeed on all platforms. The separate two-stream test checks for a completed measurement or, on the Cygwin 3.22.2 build only, the known timeout with a warning and no receiver measurement. The optional export directory must exist. The separate consumer check ran in the reference environment with bytecode writing disabled.
 
 ```sh
 REF="/path/to/PiNT-Flow"
@@ -80,14 +81,15 @@ Both workflows run `python scripts/build_iperf.py` before PyInstaller. The Windo
 
 | State | Evidence or outstanding check |
 | --- | --- |
-| Passed locally | Desktop 1.8.0 on macOS 27.3 arm64. Of 200 tests, 189 passed offline and 199 passed with the extracted ZIP's iPerf3. The PowerShell parser test requires Windows. Verified the ZIP, strict ad hoc signatures, arm64 architecture, version, schema, engine dependencies and notices. |
+| Passed locally | Desktop 1.8.0 on macOS 27.3 arm64. Verified the ZIP, strict ad hoc signatures, arm64 architecture, version, schema, engine dependencies and notices. The PowerShell parser test requires Windows. |
 | Passed on Wi-Fi | The extracted Apple Silicon app selected bundled iPerf3 3.22.2 automatically. Quick Test against a separate Flow PC completed both five-second TCP directions with Ethernet still the default route on the same subnet. Both processes bound the Wi-Fi device and address. Per-adapter counters corroborated the path. Desktop reported a verified path and unchanged link for each direction. |
 | Passed locally | The source UI at 1000 × 640 passed keyboard focus and Space activation, double Start, navigation, active banner, cancelled and unchanged picker, Clear Session and window close checks. Rebinding confirmed listener removal. No test target on opening. Earlier beta checks also covered a missing engine, explicit engine selection and 125% scaling. |
 | Passed on real loopback | Stock iPerf3 3.22.2 in both roles. Sequential TCP, reverse, one-off partial, cancellation, 1 Mbps UDP, final-only output, IPv6 loopback, occupied port and busy/idle expiry. Counter wrap during high-rate TCP correctly withheld deltas without cancelling. Standalone Flow 0.2 accepted both Desktop directions using its standard listener. No managed session was used. |
 | Passed offline | Real published **simulated** A/B fixtures yielded 80 and 90 Mbps receiver. Sender-only yielded 70 Mbps with unknown clock uncertainty. Standalone Flow 0.3 imported completed TCP, partial TCP and UDP exports from the bundled engine's loopback tests. Unknown versions, duplicate IDs, malformed files and withheld simulated group totals checked. |
 | Passed offline | 125,000,000 bytes in ten seconds gives 100 Mbps. Four-stream 20 Mbps UDP gives 5 Mbps each. Fragmentation, omissions, missing data, truncation, route mismatch, missing source, scope syntax, adapter replacement, stale port, counter reset, simulated five-minute sleep, owned tree cleanup and unrelated process survival covered. |
 | Passed offline | Empty, Flow-only and mixed workbooks reopened. Checked numeric and empty cells, switch association, formula safety, CSV, copy, redaction, duplicate/late events, ARP and Port Scans compatibility. |
-| Pending platforms | Windows x64 with and without Npcap, Windows iPerf3 dependencies and process ownership, native Windows DPI, macOS Intel and hardware sleep/resume. Run the packaged workflow through import, test and export on each target. Verify real scoped IPv6 and an original producer group export. |
+| Passed on build machines | Both Mac architectures passed the packaged engine checks. The Intel app also opened under Rosetta and reviewed the selected Wi-Fi source. The Windows x64 EXE reached the packet capture setup prompt without Npcap. Its extracted engine and DLL matched the tested binaries. The engine ran without the build tools on the search path. |
+| Pending platforms | Check the full Windows desktop workflow with and without Npcap, native Windows DPI, native Intel Mac UI and hardware sleep/resume. Run import, test and export on each target. Verify real scoped IPv6 and an original producer group export. |
 | Pending wired baseline | Connect to an authorised managed switch. Identify the port, save IP details and run Quick Test. Compare observed endpoints and the actual switch port with the exported row. Check Monitor counters were not reset. |
 | Pending PiNT Hardware | Enable PiNT Hardware v0.8 locally, read its wired IP, port and time remaining, keep management separate and run from Wi-Fi. Check that no earlier wired port is attached. Stop locally. |
 | Pending two laptops | Run successive tests, stop the listener, swap client and server and repeat. Verify firewall behaviour without modifying it, expiry while busy and no listener after restart. |

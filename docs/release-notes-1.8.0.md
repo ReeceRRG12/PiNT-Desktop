@@ -13,6 +13,8 @@ Desktop includes iPerf3 3.22.2. Enter the Flow server IP and port to get started
 
 On macOS, select Wi-Fi even when Ethernet is connected. Desktop checks the route through the selected adapter and binds both test directions to it. Check **Device bind** and **OS source** in the review before starting.
 
+For **UDP to a Windows server**, choose **1** under **Advanced → Streams**. Parallel UDP can time out with the bundled Windows server. Desktop warns before a parallel UDP test and keeps your chosen stream count. Quick Test uses TCP and is unaffected.
+
 Desktop keeps the selected result when another tool adds session data. Choosing the OS route omits the selected adapter’s counters and switch details. A lost connection no longer selects the OS route automatically. Testing the adapter’s own address warns that a second device is needed to measure the network.
 
 Desktop preserves the reported UDP loss percentage, distinguishes sender estimates from receiver measurements in older reports and keeps valid TCP results when the sender cannot report retransmissions.

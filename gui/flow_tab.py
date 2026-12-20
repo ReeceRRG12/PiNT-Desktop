@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 from queue import Empty, Full, Queue
+import sys
 from threading import Event, Thread
 from time import monotonic, time
 import tkinter as tk
@@ -13,7 +14,7 @@ import customtkinter as ctk
 
 from gui import theme as t, widgets
 from network import flow_engine as engine, flow_exchange as exchange, flow_path as path
-from network.flow_jobs import Job, Plan, prepare
+from network.flow_jobs import WINDOWS_UDP_NOTE, Job, Plan, prepare
 from network.flow_native import save_native
 
 _OS = "Use OS route"
@@ -207,6 +208,8 @@ class FlowTab:
                "and, for UDP tests, UDP data on the same port. PiNT leaves the firewall alone.")
         _label(page, "Expiry interrupts active tests. One-off accepts a single direction. "
                "Choose successive tests for Quick Test.", 13, t.WARNING)
+        if sys.platform == "win32":
+            _label(page, WINDOWS_UDP_NOTE, 13, t.WARNING)
         self._listener = _label(page, "Stopped", 16, t.FG, True)
         self._example = _label(page, "", 14, t.ACCENT)
         tools = _row(page)
@@ -279,10 +282,12 @@ class FlowTab:
 
     def _preview(self, *_):
         try:
-            description = Plan("", 5201, "", **self._options()).describe()
+            plan = Plan("", 5201, "", **self._options())
+            description = plan.describe()
+            colour = t.WARNING if plan.parallel_udp else t.FG_MUTED
         except ValueError as exc:
-            description = str(exc)
-        self._plan_label.configure(text=description)
+            description, colour = str(exc), t.WARNING
+        self._plan_label.configure(text=description, text_color=colour)
         self._rate.configure(state="normal" if self._protocol.get() == "UDP" else "disabled")
 
     def _refresh_sources(self, reset=False):
@@ -444,7 +449,8 @@ class FlowTab:
         candidates = {review.destination: review for review in reviews}
         choice = _field(_row(frame), "Resolved destination", options=list(candidates), expand=True)
         description = _label(frame, "", 13, t.FG)
-        _label(frame, reviews[0].plan.describe(), 13, t.FG_MUTED)
+        plan = reviews[0].plan
+        _label(frame, plan.describe(), 13, t.WARNING if plan.parallel_udp else t.FG_MUTED)
         _label(frame, self._scan_warning(), 12, t.WARNING)
 
         def update(*_):

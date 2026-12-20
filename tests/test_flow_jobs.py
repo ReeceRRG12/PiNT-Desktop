@@ -40,6 +40,22 @@ class JobTests(unittest.TestCase):
                 prepare(BINARY, "en4", replace(PLAN, source="192.0.2.3"))
         self.launch.assert_not_called()
 
+    def test_parallel_udp_warns_before_load_and_on_timeout_without_retry(self):
+        binary = replace(BINARY, options=BINARY.options | {"-u", "-P", "-b"})
+        plan = replace(PLAN, protocol="UDP", streams=2)
+        self.assertIn("one UDP stream", plan.describe())
+        self.assertNotIn("Windows server", replace(plan, streams=1).describe())
+        self.assertNotIn("Windows server", replace(plan, protocol="TCP").describe())
+        self.launch.return_value = engine.Outcome("expired", "Test timed out.")
+        result = Job(binary, "en4", self.attach, Mock()).client(
+            replace(self.review, plan=plan), self.endpoint)
+        self.launch.assert_called_once()
+        args = self.launch.call_args.args[0]
+        self.assertEqual(args[args.index("-P") + 1], "2")
+        self.assertEqual(result.status, "failed")
+        self.assertIn("one UDP stream", flow_exchange.summary(result))
+        self.assertIsNone(result.legs[0].receiver_mbps)
+
     @patch("sys.platform", "darwin")
     def test_mac_two_adapters_use_same_reviewed_device_for_both_legs(self):
         # The unscoped route prefers a different adapter on the same subnet.
