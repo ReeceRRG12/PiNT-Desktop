@@ -27,18 +27,24 @@ jobs:
           architecture: ${{ matrix.architecture }}
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
-      - name: Offline regression tests
-        run: python -m unittest discover -s tests -v
       - name: Verify runtime imports
         run: python -c "import pint, psutil, network.platform_info, network.arp_scanner"
+      - name: Build native iPerf3 from verified source
+        run: python scripts/build_iperf.py
       - name: Build app
         run: python -m PyInstaller --noconfirm pint-macos.spec
       - name: Verify bundle signature
         run: codesign --verify --deep --strict dist/PiNT.app
+      - name: Regression and loopback tests with the packaged iPerf3
+        run: |
+          test -s dist/PiNT.app/Contents/Resources/engine/IPERF3-LICENSE.txt
+          export PINT_TEST_IPERF3="$PWD/dist/PiNT.app/Contents/Frameworks/engine/iperf3"
+          python -m unittest discover -s tests -v
       - name: Archive app preserving symlinks
         run: ditto -c -k --sequesterRsrc --keepParent dist/PiNT.app dist/PiNT-macos-${{ matrix.architecture }}.zip
       - uses: actions/upload-artifact@v4
         with:
           name: pint-macos-${{ matrix.architecture }}
           path: dist/PiNT-macos-${{ matrix.architecture }}.zip
+          if-no-files-found: error
           retention-days: 30

@@ -4,7 +4,7 @@ import socket
 import sys
 from types import SimpleNamespace as Row
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import psutil
 
@@ -48,12 +48,43 @@ class DestinationTests(unittest.TestCase):
             self.assertEqual(path.route('fe80::1%7', 5201), 'fe80::2%7')
             create.assert_called_once_with(socket.AF_INET6, socket.SOCK_DGRAM)
             sock.connect.assert_called_once_with(('fe80::1', 5201, 0, 7))
+            sock.setsockopt.assert_not_called()
             sock.send.assert_not_called()
             sock.sendto.assert_not_called()
             sock.connect.side_effect = OSError('No route')
             self.assertEqual(path.route('198.51.100.3', 5201), '')
             self.assertEqual(path.route('never-resolve.example', 5201), '')
             self.assertEqual(create.call_count, 2)
+
+    def test_mac_route_scopes_only_the_prediction_socket_before_connect(self):
+        with patch.object(sys, 'platform', 'darwin'), patch.object(
+                socket, 'if_nametoindex', return_value=7) as index:
+            for host, peer, local, expected, level, opt in (
+                ('192.0.2.1', ('192.0.2.1', 5201), ('192.0.2.2', 5000),
+                 '192.0.2.2', socket.IPPROTO_IP, 25),
+                ('fe80::1%7', ('fe80::1', 5201, 0, 7), ('fe80::2', 5000, 0, 0),
+                 'fe80::2%7', socket.IPPROTO_IPV6, 125),
+            ):
+                with self.subTest(host=host), patch.object(socket, 'socket') as create:
+                    sock = create.return_value.__enter__.return_value
+                    sock.getsockname.return_value = local
+                    self.assertEqual(path.route(host, 5201, device='en0'), expected)
+                    index.assert_called_with('en0')
+                    self.assertEqual(sock.method_calls, [
+                        call.setsockopt(level, opt, 7), call.connect(peer), call.getsockname()])
+
+    def test_invalid_device_or_conflicting_zone_never_falls_back(self):
+        with patch.object(sys, 'platform', 'darwin'), patch.object(
+                socket, 'if_nametoindex', return_value=7) as index, patch.object(
+                    socket, 'socket') as create:
+            sock = create.return_value.__enter__.return_value
+            self.assertEqual(path.route('fe80::1%8', 5201, device='en0'), '')
+            sock.setsockopt.assert_not_called()
+            sock.setsockopt.side_effect = OSError('Unsupported option')
+            self.assertEqual(path.route('192.0.2.1', 5201, device='en0'), '')
+            index.side_effect = OSError('Missing interface')
+            self.assertEqual(path.route('192.0.2.1', 5201, device='en0'), '')
+            sock.connect.assert_not_called()
 
 
 class SnapshotTests(unittest.TestCase):

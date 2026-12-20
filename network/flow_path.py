@@ -114,15 +114,28 @@ def resolve(host, port):
     return candidates
 
 
-def route(target, port):
+def route(target, port, *, device=''):
     """Ask the kernel for its preferred source. UDP connect sends no payload
-    and cannot consume a one-off TCP listener. This is a prediction only.
+    and cannot consume a one-off TCP listener. Scope only this socket to the
+    reviewed device. Do not bind the source IP, which would mask a mismatch.
     """
     try:
         address, _, zone = _numeric(target).partition('%')
         v6 = ':' in address
         peer = (address, port, 0, int(zone or 0)) if v6 else (address, port)
         with socket.socket(socket.AF_INET6 if v6 else socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            if device:
+                if sys.platform != 'darwin':
+                    return ''
+                index = socket.if_nametoindex(device)
+                if not index or (zone and int(zone) != index):
+                    return ''
+                # Darwin netinet/in.h and netinet6/in6.h. Some Python
+                # builds omit these constants even when the OS supports them.
+                if v6:
+                    sock.setsockopt(socket.IPPROTO_IPV6, getattr(socket, 'IPV6_BOUND_IF', 125), index)
+                else:
+                    sock.setsockopt(socket.IPPROTO_IP, getattr(socket, 'IP_BOUND_IF', 25), index)
             sock.connect(peer)
             local = sock.getsockname()
             return _numeric(local[0], (local[3] or zone) if v6 else '')

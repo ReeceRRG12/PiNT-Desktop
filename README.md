@@ -19,7 +19,7 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **Network adapter picker:** detects all interfaces on launch, lets you choose the right one with a recommended highlight; remembers selection for the session
 - **Quick Launch buttons:** once a management IP is found, SSH via macOS Terminal or Windows PuTTY/OpenSSH, optional Telnet clients, and HTTP/HTTPS in your browser
 - **Port Monitor tab:** displays negotiated link speed and duplex; tracks dropped and errored packets since monitoring started for basic cable-test feedback
-- **[PiNT Flow](docs/flow/README.md)** in Desktop 1.8.0 runs an authorised upload and download, checks the selected adapter and can host a five-minute iPerf3 server. Live tests require a trusted local iPerf3 executable. Offline results, ticket copy and workbook export work without it.
+- **[PiNT Flow](docs/flow/README.md)** in Desktop 1.8.0 includes iPerf3. Enter the server IP and port, review the selected adapter and run an upload and download. Desktop can also host a five-minute server.
 - **mDNS / Bonjour browser:** discovers devices broadcasting on the local network
 - **Simple / Full view toggle:** clean view for quick reference, full view for Bonjour gateway config
 - **mDNS address resolution:** prefers advertised SRV-target A/AAAA records, using the packet source as a fallback; proxy responses retain the service device address
@@ -89,7 +89,7 @@ The SHA-256 check detects corruption. Publisher signing remains a separate step.
 
 - Windows 10/11, or macOS with a build matching Apple Silicon / Intel.
 - Wired Ethernet connected to a managed switch for LLDP/CDP port identification.
-- For live [PiNT Flow tests](docs/flow/README.md), choose a trusted local iPerf3 executable and an authorised server. Flow works without packet capture.
+- For a [PiNT Flow Quick Test](docs/flow/README.md), use an authorised server that accepts two connections. On macOS, select Wi-Fi to test it even with Ethernet attached. Flow works without packet capture.
 - Packet capture access for Port ID, ARP, mDNS capture, and DHCP scope probing.
 - SSH: macOS Terminal, or PuTTY/Windows OpenSSH. Telnet needs an optional client.
 
@@ -153,6 +153,9 @@ python -m pip install -r requirements.txt
 python pint.py
 ```
 
+Source launches can use an installed iPerf3 or **Advanced → Choose iPerf3**.
+The packaged app selects its own [iPerf3 3.22.2](THIRD_PARTY.md) at launch.
+
 Preferences are written only when Apply Settings is pressed, to
 `~/Library/Application Support/PiNT/settings.json` on macOS or
 `%APPDATA%/PiNT/settings.json` on Windows. Scan results remain session-only.
@@ -168,9 +171,15 @@ They do not scan your network or download releases.
 The [Flow field guide and handover](docs/flow/README.md) includes the optional
 loopback checks, supported formats and remaining physical tests.
 
-Build on the target operating system:
+Build on the target operating system. macOS needs the Xcode Command Line Tools.
+Windows needs an x64 Cygwin toolchain with gcc-core, cygwin-devel, make,
+binutils, tar and gzip. Set `CYGWIN_ROOT` to its installation directory.
+The first step downloads and verifies pinned archives or reuses them from
+`build/engine-cache`.
 
 ```sh
+python scripts/build_iperf.py
+
 # Windows: dist/pint.exe
 python -m PyInstaller --noconfirm pint.spec
 
@@ -189,7 +198,10 @@ requests and pushes to main; these are not automatically published releases.
 For each stable release, keep the version in `updater.py`, `version_info.txt`
 and `pint-macos.spec` in sync. Use tag `vX.Y.Z` and upload
 `PiNT-X.Y.Z-windows-x64.exe`, `PiNT-X.Y.Z-macos-arm64.zip` and
-`PiNT-X.Y.Z-macos-x64.zip`. Confirm GitHub reports each asset as uploaded
+`PiNT-X.Y.Z-macos-x64.zip`. Include `PiNT-Desktop-engine-notices.zip` and
+`cygwin-3.6.12-1-src.tar.xz` from the matching `pint-windows-engine-source`
+artifact alongside the Windows EXE. See [third-party notices](THIRD_PARTY.md).
+Include these files in the checksums. Confirm GitHub reports each asset as uploaded
 with a size and SHA-256 digest. The updater requires those fields and the
 exact package names. Retain `SHA256SUMS.txt` for manual checks.
 See [PROJECT_STATE.md](PROJECT_STATE.md) for this implementation's verified status

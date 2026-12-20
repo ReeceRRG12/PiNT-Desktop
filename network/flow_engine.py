@@ -1,7 +1,7 @@
 """A trusted local iPerf3, always launched in the foreground by a worker.
 
-Discovery never runs a binary. The only automatic candidates are known local
-installation paths, never the working directory, PATH, imports or peer input.
+Packaged builds use their private engine. Source builds check known local
+installations. Never search the working directory, PATH, imports or peer input.
 """
 from dataclasses import dataclass
 import ipaddress
@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 
@@ -39,7 +40,16 @@ def _executable(path):
     return os.path.isfile(path) and os.access(path, os.X_OK)
 
 
+def bundled_path():
+    """Return the expected helper even if the installation needs repair."""
+    if not getattr(sys, "frozen", False):
+        return ""
+    return str(Path(sys._MEIPASS) / "engine" / ("iperf3.exe" if sys.platform == "win32" else "iperf3"))
+
+
 def discover():
+    if bundled := bundled_path():
+        return bundled
     if os.name == "nt":
         candidates = (
             str(Path(root) / folder / "iperf3.exe")
@@ -55,6 +65,10 @@ def discover():
 def probe(path, stop=None):
     """Check the operator's trusted binary. Version text is not a signature."""
     path = str(path or "")
+    if path and path == bundled_path():
+        root = Path(sys._MEIPASS).resolve()
+        if not _executable(path) or not Path(path).resolve().is_relative_to(root):
+            raise ValueError("Bundled iPerf3 unavailable. Reinstall PiNT or choose a trusted copy.")
     if not _executable(path):
         raise ValueError("Choose a trusted, executable local iPerf3 file.")
     if stop is None:
@@ -125,7 +139,7 @@ def _checked(engine, args):
 
 
 def client_args(engine, target, port, source, direction, protocol, seconds, streams,
-                rate_mbps, interval):
+                rate_mbps, interval, *, device=""):
     seconds = _number(seconds, 1, 60, "Duration (seconds)", True)
     streams = _number(streams, 1, 8, "Streams", True)
     interval = _number(interval, 0.1, 60, "Interval (seconds)")
@@ -133,6 +147,11 @@ def client_args(engine, target, port, source, direction, protocol, seconds, stre
         raise ValueError("Choose upload or download and TCP or UDP.")
     args = ["-c", target, *_arguments(engine, target, port, source),
             "-t", str(seconds), "--json-stream" if engine.stream else "-J"]
+    if device:
+        # A native device is supplied only by the reviewed local adapter.
+        if not source or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}", device):
+            raise ValueError("Choose a valid adapter and source address.")
+        args.extend(["--bind-dev", device])
     if interval != 1 or "-i" in engine.options:
         args.extend(["-i", str(interval)])
     if streams > 1:

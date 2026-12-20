@@ -1,0 +1,39 @@
+# PiNT Desktop measurement engine notices
+
+PiNT Desktop and the build code adapted from PiNT Flow are copyright (c) 2026
+ReeceRRG12 and distributed under the [MIT licence](LICENSE). The separate
+measurement executable and its runtime carry their own notices.
+
+## iPerf3
+
+The Windows x64, Apple Silicon and Intel Mac packages include a separate copy of
+[ESnet iPerf3 3.22.2](https://downloads.es.net/pub/iperf/iperf-3.22.2.tar.gz).
+The build checks the source archive against SHA-256
+`b9c1cc6c7e16152e0fff7921bd3a88d9d242c4670edf4df6ef815e89d9b260a4`
+and compiles the unmodified source with `--disable-shared --without-openssl`.
+This build does not support iPerf3 authentication.
+
+`IPERF3-LICENSE.txt` contains the original copyright notices, conditions,
+disclaimers and component licences. On macOS, open the app's package contents
+and look in `Contents/Resources/engine`. The Windows executable extracts the
+notices beside the helper in its temporary `engine` directory while it runs.
+For a separate copy, see `PiNT-Desktop-engine-notices.zip` in the matching
+[PiNT Desktop release](https://github.com/ReeceRRG12/PiNT-Desktop/releases).
+
+## Cygwin on Windows
+
+The Windows helper loads the unmodified x64 `cygwin1.dll` from Cygwin
+3.6.12-1. No system Cygwin installation is needed to use PiNT Desktop.
+The runtime includes software distributed under the GNU Lesser General
+Public License version 3 or later with the Cygwin linking exception.
+The helper directory and the notices archive include `CYGWIN_LICENSE`,
+`COPYING`, `COPYING.LIB` and `COPYING.NEWLIB`.
+
+The matching source archive is `cygwin-3.6.12-1-src.tar.xz`. Distribute it
+alongside the Windows executable and the notices archive. The
+[upstream source package](https://mirrors.dotsrc.org/cygwin/src/release/cygwin/cygwin-3.6.12-1-src.tar.xz)
+contains the Newlib/Cygwin sources and the Cygport build recipe. To rebuild,
+extract the archive and run `cygport cygwin.cygport all` in the extracted
+directory with the required Cygwin development packages installed.
+[The build script](scripts/build_iperf.py) records the SHA-512 digests of both
+the source and binary archives.

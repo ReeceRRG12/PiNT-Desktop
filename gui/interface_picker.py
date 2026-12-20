@@ -144,8 +144,8 @@ class InterfacePicker:
                      font=theme.font(14, "bold")).pack(pady=(16, 4))
 
         ctk.CTkLabel(win,
-                     text="Multiple network adapters detected. "
-                          "Select the wired Ethernet interface connected to your managed switch.",
+                     text="Choose the adapter to test. Use Ethernet for Port ID. "
+                          "For PiNT Flow, choose Wi-Fi or Ethernet.",
                      fg_color="transparent", text_color=theme.FG_DIM,
                      font=theme.font(9),
                      wraplength=600, justify="center").pack(pady=(0, 10))
@@ -195,6 +195,7 @@ class InterfacePicker:
         default = first_rec or (list(self._iface_map)[0] if self._iface_map else None)
         if default:
             tree.selection_set(default)
+            tree.focus(default)
             tree.see(default)
 
         self._tree = tree
@@ -238,5 +239,7 @@ class InterfacePicker:
             win.destroy()
 
         win.protocol("WM_DELETE_WINDOW", _cancel)
+        win.bind("<Return>", lambda event: _confirm())
         win.bind("<Escape>", lambda event: _cancel())
+        tree.focus_set()
         parent.wait_window(win)

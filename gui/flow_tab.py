@@ -110,6 +110,8 @@ class FlowTab:
         self._endpoint = str(uuid4())
         self._job = self._worker = self._binary = self._review = None
         self._cancel_probe = Event()
+        self._bundled = engine.bundled_path()
+        self._engine_buttons = []
         self._view = self._mode = "Client"
         self._pending = ""
         self._last_check = 0
@@ -131,8 +133,7 @@ class FlowTab:
         nav = _row(panel, 2)
         self._tabs = {name: _button(nav, name, lambda n=name: self._show(n), width=88)
                       for name in _VIEWS}
-        self._choose = _button(nav, "Choose iPerf3…", self._choose_engine, side="right", width=115)
-        self._engine_label = widgets.status_label(nav, "Engine missing")
+        self._engine_label = widgets.status_label(nav, "iPerf3 unavailable")
         self._engine_label.pack(side="right", padx=6)
 
         # Fixed status and Stop remain accessible even with Advanced expanded.
@@ -173,6 +174,7 @@ class FlowTab:
         self._rate = _field(opts, "UDP total (Mbps)", "1", 118)
         _label(self._advanced, "1 to 60 s   ·   1 to 8 streams   ·   0.25 to 10 s reports   ·   "
                "UDP only, 0.01 to 1,000 Mbps split across streams", 12)
+        self._engine_settings(self._advanced)
         self._plan_label = _label(page, "", 13, t.FG_MUTED)
         for control in (self._rate, self._seconds, self._streams, self._interval):
             control.bind("<KeyRelease>", self._preview)
@@ -207,10 +209,24 @@ class FlowTab:
                "Choose successive tests for Quick Test.", 13, t.WARNING)
         self._listener = _label(page, "Stopped", 16, t.FG, True)
         self._example = _label(page, "", 14, t.ACCENT)
-        _button(_row(page), "Copy client example", self._copy_example, width=148)
+        tools = _row(page)
+        _button(tools, "Copy client example", self._copy_example, width=148)
+        self._server_advanced_button = _button(tools, "Advanced  ▾", self._toggle, side="right", width=112)
+        self._server_advanced = ctk.CTkFrame(page, fg_color="transparent")
+        self._engine_settings(self._server_advanced)
         self._bind.configure(command=self._example_text)
         self._server_port.bind("<KeyRelease>", self._example_text)
-        _label(page, "Only local listener observations appear here. Ask the client for its measurements.")
+        self._server_note = _label(page, "Only local listener observations appear here. "
+                                   "Ask the client for its measurements.")
+
+    def _engine_settings(self, parent):
+        row = _row(parent)
+        choose = _button(row, "Choose iPerf3…", self._choose_engine, width=120)
+        restore = None
+        if self._bundled:
+            restore = _button(row, "Use bundled", lambda: self._probe(self._bundled), width=108)
+        self._engine_buttons.append((choose, restore))
+        _label(row, "Applies to client and server for this session.", 12)
 
     def _results(self, page):
         row = _row(page)
@@ -241,12 +257,16 @@ class FlowTab:
         self._status.configure(text=text, text_color=colour)
 
     def _toggle(self):
-        if self._advanced.winfo_manager():
-            self._advanced.pack_forget()
-            self._advanced_button.configure(text="Advanced  ▾")
+        if self._view == "Server":
+            panel, button, before = self._server_advanced, self._server_advanced_button, self._server_note
         else:
-            self._advanced.pack(before=self._plan_label, fill="x")
-            self._advanced_button.configure(text="Advanced  ▴")
+            panel, button, before = self._advanced, self._advanced_button, self._plan_label
+        if panel.winfo_manager():
+            panel.pack_forget()
+            button.configure(text="Advanced  ▾")
+        else:
+            panel.pack(before=before, fill="x")
+            button.configure(text="Advanced  ▴")
 
     def _options(self):
         try:
@@ -317,8 +337,12 @@ class FlowTab:
                               fg_color=t.ACCENT if start else t.PANEL)
         self._stop.configure(text="Stop server" if busy and self._mode == "Server" else "Stop",
                              state="normal" if busy or self._pending == "prepare" else "disabled")
-        for control in (self._choose, self._import_btn):
-            control.configure(state="disabled" if busy or self._pending else "normal")
+        idle = not busy and not self._pending
+        self._import_btn.configure(state="normal" if idle else "disabled")
+        for choose, restore in self._engine_buttons:
+            choose.configure(state="normal" if idle else "disabled")
+            if restore:
+                restore.configure(state="normal" if idle and not self._using_bundled() else "disabled")
         for control in (self._bind, self._server_port, self._policy, self._host, self._port,
                         self._source, self._direction, self._seconds, self._interval,
                         self._protocol, self._streams, self._rate):
@@ -341,6 +365,9 @@ class FlowTab:
 
     def show_active(self):
         self._show(self._mode)
+
+    def _using_bundled(self):
+        return bool(self._bundled and self._binary and Path(self._binary.path) == Path(self._bundled))
 
     def _choose_engine(self):
         candidate = filedialog.askopenfilename(title="Choose a trusted local iPerf3 executable")
@@ -540,6 +567,8 @@ class FlowTab:
         self._worker = None
         job, self._job = self._job, None
         self.state.flow_busy = False
+        if task == "probe" and event == "done":
+            self._binary = value
         self._indicator()
         self._controls()
         self._progress["value"] = 0
@@ -547,11 +576,11 @@ class FlowTab:
             self._listener.configure(text="Stopped")
         if event == "error":
             if task == "probe":
-                self._engine_label.configure(text="Check engine")
+                self._engine_label.configure(text="iPerf3 unavailable")
             self._say(value, t.ERROR)
         elif task == "probe":
-            self._binary = value
-            self._engine_label.configure(text="iPerf3 " + value.version)
+            source = "Bundled" if self._using_bundled() else "Local"
+            self._engine_label.configure(text=f"{source} iPerf3 {value.version}")
             self._say("Ready. Use only an authorised endpoint.")
         elif task == "prepare":
             self._confirm(value)

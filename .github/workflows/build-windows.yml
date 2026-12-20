@@ -20,22 +20,71 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          architecture: x64
 
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
 
-      - name: Offline regression tests
-        run: python -m unittest discover -s tests -v
-
       - name: Verify runtime imports
         run: python -c "import pint, psutil, network.platform_info, network.arp_scanner"
 
+      - name: Prepare Cygwin build tools on the disposable runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Join-Path $env:RUNNER_TEMP 'setup-x86_64.exe'
+          $root = Join-Path $env:RUNNER_TEMP 'cygwin64'
+          $cache = Join-Path $env:RUNNER_TEMP 'cygwin-cache'
+          curl.exe --fail --location --proto '=https' --retry 3 --max-time 90 --output $setup https://cygwin.com/setup-x86_64.exe
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $setup).Hash -ne '9d31ffc08b14eaaf5ddf15799a934f6bc1be3d87ed986736cb1980c508ed9502') {
+              throw 'Unexpected Cygwin setup download'
+          }
+          # Keep signature and package verification enabled.
+          $install = Start-Process $setup -PassThru -Wait -ArgumentList @(
+              '-q','-B','-n','-N','-d','-R',$root,'-l',$cache,
+              '-s','https://mirrors.dotsrc.org/cygwin/','-O',
+              '-P','gcc-core,cygwin-devel,make,binutils,tar,gzip'
+          )
+          if ($install.ExitCode -ne 0 -or !(Test-Path "$root\bin\gcc.exe")) {
+              Get-Content "$root\var\log\setup.log" -Tail 30 -ErrorAction SilentlyContinue
+              throw "Cygwin toolchain setup failed ($($install.ExitCode))"
+          }
+          "CYGWIN_ROOT=$root" >> $env:GITHUB_ENV
+
+      - name: Build iPerf3 and verify the private Cygwin runtime and source
+        run: python scripts/build_iperf.py
+
+      - name: Regression and loopback tests with the Windows iPerf3 build
+        run: |
+          $env:PINT_TEST_IPERF3 = (Resolve-Path 'build/engine/iperf3.exe').Path
+          python -m unittest discover -s tests -v
+
       - name: Build EXE
         run: python -m PyInstaller --noconfirm pint.spec
+
+      - name: Prepare matching source and human-readable engine notices
+        run: |
+          Copy-Item 'build/engine-cache/cygwin-3.6.12-1-src.tar.xz' dist/
+          Compress-Archive -LiteralPath @(
+              'LICENSE', 'THIRD_PARTY.md', 'build/engine/IPERF3-LICENSE.txt',
+              'build/engine/CYGWIN_LICENSE', 'build/engine/COPYING',
+              'build/engine/COPYING.LIB', 'build/engine/COPYING.NEWLIB'
+          ) -DestinationPath 'dist/PiNT-Desktop-engine-notices.zip'
+
+      - name: Upload companion files for distribution alongside the EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: pint-windows-engine-source
+          path: |
+            dist/cygwin-3.6.12-1-src.tar.xz
+            dist/PiNT-Desktop-engine-notices.zip
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: pint-windows-x64
           path: dist/pint.exe
+          if-no-files-found: error
           retention-days: 30

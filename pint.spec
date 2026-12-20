@@ -9,6 +9,13 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[
+        # Keep the verified helper and its Cygwin runtime together, unmodified.
+        *[('build/engine/' + name, 'engine') for name in (
+            'iperf3.exe', 'cygwin1.dll', 'IPERF3-LICENSE.txt', 'CYGWIN_LICENSE',
+            'COPYING', 'COPYING.LIB', 'COPYING.NEWLIB',
+        )],
+        ('LICENSE',            '.'),
+        ('THIRD_PARTY.md',     '.'),
         ('logo.png',           '.'),
         ('logo.ico',           '.'),
         ('PiNT_InAppLogo.png', '.'),

@@ -2,6 +2,7 @@
 
 from dataclasses import asdict, dataclass
 from ipaddress import ip_address
+import sys
 from threading import Event, Thread
 from time import monotonic
 
@@ -33,11 +34,12 @@ class Plan:
         return (f"{direction}\n{self.seconds} s per direction   ·   {self.streams} "
                 f"stream{'s' if self.streams != 1 else ''}   ·   {load}")
 
-    def args(self, binary, destination, direction):
+    def args(self, binary, destination, direction, *, device=""):
         if not 0.25 <= self.interval <= min(self.seconds, 10):
             raise ValueError("Interval must be 0.25 to 10 seconds and within the duration.")
         return engine.client_args(binary, destination, self.port, self.source, direction,
-                                  self.protocol, self.seconds, self.streams, self.rate, self.interval)
+                                  self.protocol, self.seconds, self.streams, self.rate, self.interval,
+                                  device=device)
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,10 @@ class Review:
     link: path.Snapshot
     destination: str
     route: str
+    device: str = ""
+
+    def current_route(self):
+        return path.route(self.destination, self.plan.port, device=self.device)
 
     @property
     def local_target(self):
@@ -70,7 +76,8 @@ class Review:
     def describe(self):
         return (f"{self.plan.host}  →  {self.destination}   port {self.plan.port}\n"
                 f"Adapter   {self.link.name or 'Unverified'}     Bind   {self.plan.source or 'None'}\n"
-                f"OS source   {self.route or 'Unknown'}\n{self.warning()}")
+                f"Device bind   {self.device or 'None'}     OS source   {self.route or 'Unknown'}\n"
+                f"{self.warning()}")
 
 
 def prepare(binary, iface, plan):
@@ -80,14 +87,25 @@ def prepare(binary, iface, plan):
     link = path.snapshot(iface) if plan.source else path.Snapshot()
     if plan.source and plan.source not in link.addresses:
         raise ValueError("Source address unavailable. Change adapter or choose OS route.")
+    # An address bind alone need not select the intended interface when
+    # several adapters share a subnet. Predict the same route iPerf3 will use.
+    device = (link.name if plan.source and sys.platform == "darwin"
+              and "--bind-dev" in binary.options else "")
     reviews = []
+    unavailable = False
     for destination in path.resolve(plan.host, plan.port):
         if plan.source and (":" in destination) != (":" in plan.source):
             continue
         for direction in plan.directions:
-            plan.args(binary, destination, direction)
-        reviews.append(Review(plan, link, destination, path.route(destination, plan.port)))
+            plan.args(binary, destination, direction, device=device)
+        route = path.route(destination, plan.port, device=device)
+        if device and not route:
+            unavailable = True
+            continue
+        reviews.append(Review(plan, link, destination, route, device))
     if not reviews:
+        if unavailable:
+            raise ValueError(f"No route via {device}. Check the adapter or explicitly choose OS route.")
         raise ValueError("No matching address family. Change source or choose OS route.")
     return reviews
 
@@ -124,8 +142,7 @@ class Job:
                     self.cancel("Bound address lost. Check the link and start again.")
                     break
                 link_changed = path.changed(before, now)
-            if review and (link_changed or
-                           path.route(review.destination, review.plan.port) != review.route):
+            if review and (link_changed or review.current_route() != review.route):
                 self.cancel("Link or route changed. Review the path and start again.")
 
     def _execute(self, args, before, source, timeout, review=None):
@@ -161,14 +178,14 @@ class Job:
         self.emit("direction", direction)
         before = path.snapshot(self.iface) if plan.source else review.link
         port_id = self.attachment.check(before) if plan.source else None
-        route = path.route(destination, plan.port)
+        route = review.current_route()
         leg = Leg(direction=direction, protocol=plan.protocol, status="failed")
         if plan.source and route and not path.same_address(plan.source, route):
             self.cancel("Selected source and OS route differ. Review the path.")
         elif path.changed(review.link, before) or route != review.route:
             self.cancel("Link or route changed since review. Check the adapter and start again.")
         elif not self.stop.is_set():
-            args = plan.args(self.binary, destination, direction)
+            args = plan.args(self.binary, destination, direction, device=review.device)
             result = self._execute(args, before, plan.source, plan.seconds + 12, review)
             leg.raw = result.stdout
             if result.status == "completed":
@@ -187,7 +204,7 @@ class Job:
         after = path.snapshot(self.iface) if plan.source else before
         leg.started, leg.ended, leg.elapsed = stamp, utc_now(), monotonic() - start
         changed = (path.changed(before, after) or path.changed(review.link, before)
-                   or path.route(destination, plan.port) != review.route or route != review.route)
+                   or review.current_route() != review.route or route != review.route)
         if changed:
             self.cancel("Link or route changed. Review the adapter before retrying.")
         if self.reason:

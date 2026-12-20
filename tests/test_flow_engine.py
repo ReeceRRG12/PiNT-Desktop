@@ -3,9 +3,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 import os
+from pathlib import Path
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -28,6 +30,44 @@ def client(binary=STANDARD, **overrides):
 
 
 class CommandTests(unittest.TestCase):
+    def test_packaged_discovery_only_uses_private_engine(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                sys, "frozen", True, create=True), patch.object(
+                sys, "_MEIPASS", tmp, create=True), patch.object(engine, "run") as run:
+            for system, filename in (("darwin", "iperf3"), ("win32", "iperf3.exe")):
+                with self.subTest(system=system), patch.object(sys, "platform", system):
+                    path = Path(tmp) / "engine" / filename
+                    self.assertEqual(engine.discover(), str(path))
+                    with self.assertRaisesRegex(ValueError, "Bundled iPerf3"):
+                        engine.probe(engine.discover())
+            run.assert_not_called()
+
+    @unittest.skipIf(os.name == "nt", "Creating symlinks can require Windows privileges")
+    def test_bundled_symlink_cannot_launch_an_external_program(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                sys, "frozen", True, create=True), patch.object(
+                sys, "_MEIPASS", tmp, create=True), patch.object(engine, "run") as run:
+            path = Path(engine.bundled_path())
+            path.parent.mkdir()
+            path.symlink_to(sys.executable)
+            with self.assertRaisesRegex(ValueError, "Bundled iPerf3"):
+                engine.probe(engine.discover())
+            run.assert_not_called()
+
+    def test_device_binding_requires_capability_and_explicit_source(self):
+        capable = engine.Engine("/trusted/iperf3", "3.22.2", True, OPTIONS | {"--bind-dev"})
+        for direction in ("upload", "download"):
+            args = client(capable, device="en0", direction=direction)
+            self.assertEqual(args[args.index("--bind-dev") + 1], "en0")
+            self.assertEqual(args[args.index("-B") + 1], "192.0.2.1")
+        self.assertNotIn("--bind-dev", client(capable, source=""))
+        with self.assertRaisesRegex(ValueError, "does not support --bind-dev"):
+            client(device="en0")
+        for change in (dict(source="", device="en0"), dict(device="--help"),
+                       dict(device="en0 -R"), dict(device="a" * 16)):
+            with self.assertRaises(ValueError):
+                client(capable, **change)
+
     def test_discovery_never_executes_or_searches_current_directory(self):
         with patch.object(engine, "_executable", return_value=False), patch.object(
                 subprocess, "Popen") as spawn:

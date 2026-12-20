@@ -117,6 +117,9 @@ class PiNTApp:
             lambda: root.after(0, self._export_tab.refresh))
 
         self._navigate("port")
+        # Open the Flow client from the keyboard without starting a test.
+        flow_key = "<Command-Shift-F>" if sys.platform == "darwin" else "<Control-Shift-F>"
+        self.root.bind(flow_key, lambda event: self._navigate("flow"))
         self.root.protocol("WM_DELETE_WINDOW", self._close)
         if sys.platform == "darwin":
             self.root.createcommand("tk::mac::Quit", self._close)

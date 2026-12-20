@@ -5,9 +5,13 @@
 - Review the destination, adapter and expected source address before starting. Use **Direction** for a single test or **Advanced** for rate-limited UDP.
 - Run a temporary server on a second laptop for up to five minutes. Any reachable iPerf3 client can use it. Expiry stops active tests.
 - Compare receiver measurements with link changes and recent switch port observations. Copy a redacted summary or export results with the session workbook.
-- Open stock iPerf3 reports and supported PiNT Flow records offline. For live tests, supply a trusted local iPerf3 executable through **Choose iPerf3**. It is a separate installation. Flow sockets work without Npcap.
+- Open stock iPerf3 reports and supported PiNT Flow records offline. Flow sockets work without Npcap.
 
 ## Changes since Beta 1
+
+Desktop includes iPerf3 3.22.2. Enter the Flow server IP and port to get started. **Advanced** lets you select a trusted alternative for this session or switch back to the bundled copy.
+
+On macOS, select Wi-Fi even when Ethernet is connected. Desktop checks the route through the selected adapter and binds both test directions to it. Check **Device bind** and **OS source** in the review before starting.
 
 Desktop keeps the selected result when another tool adds session data. Choosing the OS route omits the selected adapter’s counters and switch details. A lost connection no longer selects the OS route automatically. Testing the adapter’s own address warns that a second device is needed to measure the network.
 

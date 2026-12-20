@@ -15,6 +15,7 @@ LINK = path.Snapshot("en4", ("192.0.2.10",), True, 1000, "Full", "001122334455")
 SOURCE = LINK.addresses[0]
 TARGET = "192.0.2.5"
 BINARY = engine.Engine("/local/iperf3", "3.22", False, frozenset("-c -4 -J -t -B -R -p -s".split()))
+DEVICE_BINARY = replace(BINARY, options=BINARY.options | {"--bind-dev"})
 PLAN = Plan(TARGET, 5201, SOURCE)
 
 
@@ -38,6 +39,62 @@ class JobTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare(BINARY, "en4", replace(PLAN, source="192.0.2.3"))
         self.launch.assert_not_called()
+
+    @patch("sys.platform", "darwin")
+    def test_mac_two_adapters_use_same_reviewed_device_for_both_legs(self):
+        # The unscoped route prefers a different adapter on the same subnet.
+        self.route.side_effect = lambda host, port, *, device: SOURCE if device == "en4" else "192.0.2.20"
+        review, = prepare(DEVICE_BINARY, "en4", PLAN)
+        self.assertEqual(review.device, "en4")
+        self.assertIn("Device bind   en4", review.describe())
+        self.assertFalse(review.warning())
+        job = Job(DEVICE_BINARY, "en4", self.attach, Mock())
+        result = job.client(review, self.endpoint)
+        self.assertEqual(result.status, "completed")
+        self.assertTrue(all(leg.context["verified"] for leg in result.legs))
+        self.assertGreaterEqual(self.route.call_count, 5)  # Review and before/after each leg.
+        self.assertEqual(self.launch.call_count, 2)
+        for invocation in self.launch.call_args_list:
+            args = invocation.args[0]
+            self.assertEqual(args[args.index("-B") + 1], SOURCE)
+            self.assertEqual(args[args.index("--bind-dev") + 1], "en4")
+
+    @patch("sys.platform", "darwin")
+    def test_mac_scoped_route_must_be_available_and_match(self):
+        self.route.return_value = ""
+        with self.assertRaisesRegex(ValueError, "No route via en4"):
+            prepare(DEVICE_BINARY, "en4", PLAN)
+        self.route.return_value = "192.0.2.20"
+        review, = prepare(DEVICE_BINARY, "en4", PLAN)
+        self.assertIn("differs", review.warning())
+        job = Job(DEVICE_BINARY, "en4", self.attach, Mock())
+        self.assertEqual(job.client(review, self.endpoint).status, "cancelled")
+        self.launch.assert_not_called()
+
+    @patch("sys.platform", "darwin")
+    def test_mac_scoped_route_loss_stops_watcher(self):
+        review, = prepare(DEVICE_BINARY, "en4", PLAN)
+        self.route.return_value = ""
+        tick = Mock()
+        tick.wait.side_effect = [False, True]
+        job = Job(DEVICE_BINARY, "en4", self.attach, Mock())
+        job._watch(tick, LINK, SOURCE, review)
+        self.route.assert_called_with(TARGET, PLAN.port, device="en4")
+        self.assertTrue(job.stop.is_set())
+
+    def test_plain_engine_other_platform_and_os_route_stay_unscoped(self):
+        for platform, binary, source in (("darwin", BINARY, SOURCE),
+                                         ("win32", DEVICE_BINARY, SOURCE),
+                                         ("darwin", DEVICE_BINARY, "")):
+            with self.subTest(platform=platform, source=source), patch("sys.platform", platform):
+                review, = prepare(binary, "en4", replace(PLAN, source=source))
+                self.assertFalse(review.device)
+                job = Job(binary, "en4", self.attach, Mock())
+                self.assertEqual(job.client(review, self.endpoint).status, "completed")
+                self.route.assert_called_with(TARGET, PLAN.port, device="")
+                args = self.launch.call_args.args[0]
+                self.assertNotIn("--bind-dev", args)
+                self.assertEqual("-B" in args, bool(source))
 
     def test_mismatch_requires_explicit_route_and_loses_port_association(self):
         self.attach.record(self.fresh_link, dict(name="Switch", protocol="LLDP", port="1"))

@@ -1,4 +1,4 @@
-# Build on macOS: pyinstaller --noconfirm pint-macos.spec
+# Run python scripts/build_iperf.py before building on macOS.
 # A native app for the build machine's architecture. Distribution signing and
 # notarization require a separately configured Apple Developer identity.
 import os
@@ -6,8 +6,10 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 a = Analysis(
     ['pint.py'],
-    pathex=[], binaries=[],
+    pathex=[], binaries=[('build/engine/iperf3', 'engine')],
     datas=[('logo.png', '.'), ('PiNT_InAppLogo.png', '.'), ('icons', 'icons'),
+           ('LICENSE', '.'), ('THIRD_PARTY.md', '.'),
+           ('build/engine/IPERF3-LICENSE.txt', 'engine'),
            ('network/flow_contract/run-v1.schema.json', 'network/flow_contract'),
            ('network/flow_contract/LICENSE', 'network/flow_contract'),
            *collect_data_files('customtkinter')],
