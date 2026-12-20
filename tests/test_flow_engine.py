@@ -244,6 +244,7 @@ class StockLoopbackTests(unittest.TestCase):
             temporary.bind((LOCAL, 0))
             self.port = temporary.getsockname()[1]
         self.events = []
+        self.idle = threading.Event()
         ready = threading.Event()
         stop = threading.Event()
 
@@ -251,6 +252,8 @@ class StockLoopbackTests(unittest.TestCase):
             self.events.append((state, peer))
             if state == "ready":
                 ready.set()
+            elif state == "idle":
+                self.idle.set()
 
         args = engine.server_args(self.engine, LOCAL, self.port, one_off)
         with ThreadPoolExecutor(max_workers=1) as pool:
@@ -278,7 +281,12 @@ class StockLoopbackTests(unittest.TestCase):
 
     def test_stock_clients_forward_reverse_and_udp(self):
         with self.listen():
-            for extra in ((), ("-R",), ("-u",)):
+            for index, extra in enumerate(((), ("-R",), ("-u",))):
+                # iPerf3 closes and reopens its listener between independent clients.
+                # Wait for the next listening state without probing or retrying.
+                if index:
+                    self.assertTrue(self.idle.wait(2), f"Server did not return to idle before {extra}")
+                self.idle.clear()
                 result = self.stock(*extra)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn("end", json.loads(result.stdout))
