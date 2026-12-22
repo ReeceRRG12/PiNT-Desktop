@@ -38,6 +38,7 @@ class IpTab:
     # ── Scan ──────────────────────────────────────────────────────────────────
 
     def start_scan(self):
+        self._session_generation = self._state.session.generation
         self.scan_btn.configure(state="disabled")
         self.status.configure(
             text="Reading IP config and querying DHCP... (up to 15s)",
@@ -64,6 +65,12 @@ class IpTab:
 
         if ip_data.get("error"):
             self.status.configure(text=ip_data["error"], text_color=theme.ERROR)
+            self.scan_btn.configure(state="normal")
+            return
+
+        if self._session_generation != self._state.session.generation:
+            self.status.configure(text="Session cleared during the scan. Scan again.",
+                                  text_color=theme.FG_DIM)
             self.scan_btn.configure(state="normal")
             return
 

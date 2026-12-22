@@ -41,6 +41,12 @@ class PortTab:
         grid.columnconfigure((0, 1, 2), weight=1, uniform="col")
         self._switch_val   = self._card(grid, "CONNECTED SWITCH", 0, 0, primary=True)
         self._port_val     = self._card(grid, "SWITCH PORT",      1, 0, primary=True)
+        # Shown under the port only when the switch sends a second port value.
+        self._port_detail = ctk.CTkLabel(
+            self._port_val.master, text="", fg_color="transparent", text_color=theme.FG_DIM,
+            font=theme.font(12), anchor="w", wraplength=180, justify="left")
+        self._port_val.master.bind("<Configure>", lambda e: self._port_detail.configure(
+            wraplength=max(100, e.width / self._port_detail._get_widget_scaling() - 36)), add="+")
         self._protocol_val = self._card(grid, "PROTOCOL",         2, 0)
         self._model_val    = self._card(grid, "Model",            0, 1)
         self._ip_val       = self._card(grid, "Management IP",    1, 1)
@@ -86,6 +92,14 @@ class PortTab:
         for v in (self._switch_val, self._port_val, self._protocol_val,
                   self._model_val,  self._ip_val,   self._vlan_val):
             v.configure(text="—", text_color=colour or theme.FG_DIM)
+        self._show_port_detail("")
+
+    def _show_port_detail(self, text):
+        self._port_detail.configure(text=text)
+        if text:
+            self._port_detail.pack(anchor="w", fill="x", padx=18, pady=(0, 18))
+        else:
+            self._port_detail.pack_forget()
 
     # ── Scan logic ────────────────────────────────────────────────────────────
 
@@ -142,10 +156,12 @@ class PortTab:
                 text=device.get('name', '—'), text_color=theme.FG)
             self._port_val.configure(
                 text=device.get('port', '—'), text_color=theme.FG)
+            self._show_port_detail(device.get('port_detail', ''))
             self._protocol_val.configure(
                 text=protocol, text_color=proto_colour)
+            # CDP has a hardware model. LLDP only has a system description.
             self._model_val.configure(
-                text=device.get('description', device.get('model', '—')),
+                text=device.get('model') or device.get('description') or '—',
                 text_color=theme.FG)
             self._ip_val.configure(
                 text=device.get('ip', '—'), text_color=theme.ACCENT)
@@ -179,9 +195,12 @@ class PortTab:
         if not self._device:
             return
         d = self._device
+        port = d.get('port', 'Unknown')
+        if d.get('port_detail'):
+            port += f" ({d['port_detail']})"
         text = (f"Switch: {d.get('name', 'Unknown')} | "
-                f"Port: {d.get('port', 'Unknown')} | "
-                f"Model: {d.get('description', d.get('model', 'Unknown'))} | "
+                f"Port: {port} | "
+                f"Model: {d.get('model') or d.get('description') or 'Unknown'} | "
                 f"IP: {d.get('ip', 'Unknown')} | "
                 f"Protocol: {d.get('protocol', 'Unknown')}")
         widgets.copy_to_clipboard(self._root, text, self.status)

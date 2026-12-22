@@ -157,15 +157,28 @@ def _decode_oid(raw):
     return '.'.join(map(str, parts))
 
 
-def _decode_value(tag, raw):
+# ifPhysAddress and ipNetToMediaPhysAddress always hold a hardware address.
+MAC_COLUMNS = ("1.3.6.1.2.1.2.2.1.6.", "1.3.6.1.2.1.4.22.1.2.")
+
+
+def _decode_octets(raw):
+    # A binary value such as a MAC address can still be valid UTF-8.
+    try:
+        text = raw.decode('utf-8').rstrip('\x00')
+    except UnicodeDecodeError:
+        return raw.hex()
+    printable = all(char.isprintable() or char in '\r\n\t' for char in text)
+    return text if printable and (text or not raw) else raw.hex()
+
+
+def _decode_value(tag, raw, oid=""):
     if tag == 0x02:                     # Integer
         n = int.from_bytes(raw, 'big', signed=True)
         return str(n)
     if tag == 0x04:                     # OctetString
-        try:
-            return raw.decode('utf-8').rstrip('\x00')
-        except Exception:
-            return raw.hex()
+        if oid.startswith(MAC_COLUMNS):
+            return raw.hex(":").upper()
+        return _decode_octets(raw)
     if tag == 0x05:                     # Null
         return 'NULL'
     if tag == 0x06:                     # OID
@@ -242,7 +255,8 @@ def _parse_response(data, request_id=None, community=None, version=None):
         val_tag, val_raw, end = _parse_tlv(vb, inner)
         if end != len(vb):
             raise ValueError("Trailing fields in SNMP variable binding")
-        results.append((_decode_oid(oid_raw), _decode_value(val_tag, val_raw)))
+        oid = _decode_oid(oid_raw)
+        results.append((oid, _decode_value(val_tag, val_raw, oid)))
     return results
 
 

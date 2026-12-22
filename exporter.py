@@ -102,7 +102,7 @@ def _build_port_sheet(wb, port_scans):
     ws.sheet_properties.tabColor = "00D4FF"
 
     headers = ["Timestamp", "Protocol", "Switch", "Port",
-               "Model / Description", "Management IP", "VLAN"]
+               "Model / Description", "Management IP", "VLAN", "Port Detail"]
 
     _apply_header_row(ws, 1, headers)
     _freeze(ws)
@@ -117,8 +117,9 @@ def _build_port_sheet(wb, port_scans):
             entry["model"],
             entry["ip"],
             entry["vlan"],
+            entry["port_detail"],
         ]
-        colours = [C_FG_DEFAULT, proto_colour] + [C_FG_DEFAULT] * 5
+        colours = [C_FG_DEFAULT, proto_colour] + [C_FG_DEFAULT] * 6
         _apply_data_row(ws, i, values, colours)
 
     # Summary row at the bottom

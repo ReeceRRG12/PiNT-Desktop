@@ -33,12 +33,15 @@ class SessionManager:
 
     def add_port_scan(self, device: dict, *, adapter="", observed_at=""):
         """Log an LLDP/CDP scan result."""
+        # CDP reports a hardware model and a software version. Keep both.
+        model = " / ".join(filter(None, (device.get("model"), device.get("description"))))
         entry = {
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "protocol":  device.get("protocol", "Unknown"),
             "switch":    device.get("name", "Unknown"),
             "port":      device.get("port", "Unknown"),
-            "model":     device.get("description", device.get("model", "Unknown")),
+            "port_detail": device.get("port_detail", ""),
+            "model":     model or "Unknown",
             "ip":        device.get("ip", "Unknown"),
             "vlan":      device.get("vlan", "Unknown"),
             "adapter": adapter,

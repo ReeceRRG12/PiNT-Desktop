@@ -96,6 +96,7 @@ class MdnsTab:
 
     def start_scan(self):
         timeout = self._state.settings.mdns_timeout
+        self._session_generation = self._state.session.generation
         self.scan_btn.configure(state="disabled")
         self.export_btn.configure(state="disabled")
         self.copy_btn.configure(state="disabled")
@@ -111,9 +112,11 @@ class MdnsTab:
                          args=(timeout, self._state.selected_iface), daemon=True).start()
 
     def _run_scan(self, timeout, iface):
+        warnings = []
         try:
             from network.mdns_scanner import scan_mdns
-            scan_mdns(self._handle_result, timeout=timeout, iface=iface,
+            scan_mdns(lambda devices: self._handle_result(devices, "".join(warnings)),
+                      timeout=timeout, iface=iface, warning_callback=warnings.append,
                       error_callback=lambda e: self._root.after(0, self._scan_error, e))
         except Exception as exc:
             self._root.after(0, self._scan_error, str(exc))
@@ -124,17 +127,27 @@ class MdnsTab:
         self._detail.configure(text=message)
         self.scan_btn.configure(state="normal")
 
-    def _handle_result(self, devices):
-        self._root.after(0, self._update_ui, devices)
+    def _handle_result(self, devices, warning=""):
+        self._root.after(0, self._update_ui, devices, warning)
 
-    def _update_ui(self, devices):
+    def _update_ui(self, devices, warning=""):
         self._progress.stop()
+        if self._session_generation != self._state.session.generation:
+            self.status.configure(text="Session cleared during the scan. Scan again.",
+                                  text_color=theme.FG_DIM)
+            self.scan_btn.configure(state="normal")
+            return
         self._results = devices
         self._apply_filter()
         count = len(devices)
         self.status.configure(
             text=f"✅ Found {count} mDNS device{'s' if count != 1 else ''}",
             text_color=theme.SUCCESS if count > 0 else theme.ERROR)
+        if warning:
+            self.status.configure(
+                text=f"Found {count} mDNS device{'s' if count != 1 else ''}. Search incomplete.",
+                text_color=theme.WARNING)
+            self._detail.configure(text=warning)
         self.scan_btn.configure(state="normal")
         self.export_btn.configure(state="normal")
         self.copy_btn.configure(state="normal")

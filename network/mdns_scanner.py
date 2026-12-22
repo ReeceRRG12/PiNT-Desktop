@@ -89,7 +89,13 @@ def send_mdns_queries(queries, iface=None):
                 sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
                 sock.sendto(packet, (MDNS_ADDR, MDNS_PORT))
 
-def scan_mdns(callback, timeout=30, iface=None, error_callback=None):
+def scan_mdns(callback, timeout=30, iface=None, error_callback=None, warning_callback=None):
+    """
+    Browse for *timeout* seconds, then call callback(devices).
+
+    If a query cannot be sent but devices were still heard, warning_callback(message)
+    runs just before callback. Without one, any query failure is an error.
+    """
     devices = {}
     host_ip_map = {}
     srv_map = {}
@@ -206,10 +212,14 @@ def scan_mdns(callback, timeout=30, iface=None, error_callback=None):
             query_thread.join()
 
     if query_errors:
-        if error_callback is None:
+        message = f"mDNS queries failed: {query_errors[0]}"
+        if devices and warning_callback is not None:
+            warning_callback(message)
+        elif error_callback is None:
             raise query_errors[0]
-        error_callback(f"mDNS queries failed: {query_errors[0]}")
-        return
+        else:
+            error_callback(message)
+            return
     _resolve_ips(devices, host_ip_map, srv_map)
     callback(list(devices.values()))
 

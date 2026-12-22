@@ -67,6 +67,10 @@ def parse_cdp(pkt):
             elif tlv_type == 0x0006:
                 device["model"] = value.decode("utf-8", errors="ignore")
 
+            # Native VLAN
+            elif tlv_type == 0x000A and len(value) == 2:
+                device["vlan"] = struct.unpack('!H', value)[0]
+
             offset += tlv_len
 
     except Exception as e:

@@ -1,13 +1,21 @@
 import struct
 
+# Port ID subtypes, IEEE 802.1AB
+INTERFACE_ALIAS = 1
+MAC_ADDRESS = 3
+INTERFACE_NAME = 5
+LOCALLY_ASSIGNED = 7
+
+
 def parse_lldp(pkt):
     raw = bytes(pkt)
     device = {"protocol": "LLDP"}
 
     pos = 14  # skip Ethernet header
 
-    port_from_type2 = None  # fallback
-    port_from_type4 = None  # preferred
+    port_id = ""
+    port_id_subtype = 0
+    port_description = ""
 
     while pos + 2 <= len(raw):
         header = struct.unpack_from("!H", raw, pos)[0]
@@ -24,15 +32,14 @@ def parse_lldp(pkt):
         pos += tlv_len
 
         if tlv_type == 2:  # Port ID
-            subtype = value[0] if value else 0
-            port_str = value[1:].decode("utf-8", errors="ignore").strip()
-            # Only use if subtype is ifname (5) or locally-assigned (7)
-            # Ignore subtype 3 (MAC address) and subtype 4 (network address)
-            if subtype in (5, 7) and port_str:
-                port_from_type2 = port_str
+            port_id_subtype = value[0] if value else 0
+            if port_id_subtype in (INTERFACE_ALIAS, INTERFACE_NAME, LOCALLY_ASSIGNED):
+                port_id = value[1:].decode("utf-8", errors="ignore").strip()
+            elif port_id_subtype == MAC_ADDRESS and len(value) == 7:
+                port_id = value[1:].hex(":").upper()
 
-        elif tlv_type == 4:  # Port Description — always preferred
-            port_from_type4 = value.decode("utf-8", errors="ignore").strip()
+        elif tlv_type == 4:  # Port Description
+            port_description = value.decode("utf-8", errors="ignore").strip()
 
         elif tlv_type == 5:  # System Name
             device["name"] = value.decode("utf-8", errors="ignore").strip()
@@ -56,7 +63,19 @@ def parse_lldp(pkt):
             if oui == b'\x00\x80\xc2' and subtype == 0x01 and len(value) >= 6:
                 device["vlan"] = struct.unpack_from("!H", value, 4)[0]
 
-    # Port: prefer type 4 (description), fall back to type 2 (ID)
-    device["port"] = port_from_type4 or port_from_type2 or "Unknown"
+    # An interface name is the real port. The description is often free text set
+    # by an administrator. Other ID types can be a bare index or MAC, so there
+    # the description comes first. Keep whichever value is not the main one.
+    if port_id_subtype == INTERFACE_NAME and port_id:
+        device["port"] = port_id
+        if port_description and port_description != port_id:
+            device["port_detail"] = f"Description: {port_description}"
+    else:
+        device["port"] = port_description or port_id or "Unknown"
+        if port_description and port_id and port_id != port_description:
+            device["port_detail"] = f"Port ID: {port_id}"
+
+    # A MAC alone can come from any LLDP host, including this computer.
+    device["port_is_mac"] = port_id_subtype == MAC_ADDRESS and not port_description
 
     return device

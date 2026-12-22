@@ -4,6 +4,7 @@ from scapy.all import (
     sniff, sendp, Ether, IP, UDP, BOOTP, DHCP,
     conf, get_if_list, get_if_hwaddr, get_if_addr
 )
+from scapy.layers.dhcp import DHCPRevOptions
 
 # ── DHCP Option definitions ───────────────────────────────────────────────────
 
@@ -25,6 +26,7 @@ DHCP_OPTIONS = {
     67: ("Bootfile Name",        "notable"),
     119: ("Domain Search List",  "standard"),
     121: ("Classless Static Routes", "notable"),
+    150: ("TFTP Server Address", "notable"),
     252: ("WPAD (Proxy)",        "notable"),
 }
 
@@ -99,7 +101,7 @@ def get_dhcp_options(timeout=10, iface=None):
             DHCP(options=[
                 ("message-type", "inform"),
                 ("param_req_list", [1, 3, 6, 12, 15, 28, 42, 43, 44,
-                                     51, 54, 58, 59, 66, 67, 119, 121, 252]),
+                                     51, 54, 58, 59, 66, 67, 119, 121, 150, 252]),
                 "end"
             ])
         )
@@ -137,25 +139,9 @@ def get_dhcp_options(timeout=10, iface=None):
             # Scapy expands multi-address options into (name, value1, value2, ...).
             opt_val      = opt[1:] if len(opt) > 2 else (opt[1] if len(opt) > 1 else "")
 
-            # Scapy returns some options by name, others by number
-            # Try to get the numeric code
-            try:
-                opt_num = int(opt_name_raw)
-            except (ValueError, TypeError):
-                # Map Scapy name → number for the ones we care about
-                name_to_num = {
-                    "subnet_mask": 1, "router": 3, "name_server": 6,
-                    "hostname": 12, "domain": 15, "broadcast_address": 28,
-                    "NTP_server": 42, "vendor_specific": 43,
-                    "NetBIOS_name_server": 44, "lease_time": 51,
-                    "server_id": 54, "renewal_time": 58, "rebinding_time": 59,
-                    "TFTP_server_name": 66, "bootfile_name": 67,
-                    "classless_static_routes": 121,
-                    "message-type": None,
-                }
-                opt_num = name_to_num.get(opt_name_raw)
-                if opt_num is None:
-                    continue
+            opt_num = _option_number(opt_name_raw)
+            if opt_num in (None, 0, 53):   # unrecognised, padding, message type
+                continue
 
             label, flag = DHCP_OPTIONS.get(opt_num, (f"Option {opt_num}", "unknown"))
 
@@ -172,9 +158,48 @@ def get_dhcp_options(timeout=10, iface=None):
     return options
 
 
+def _option_number(name):
+    """Scapy names the options it knows and numbers the rest. Use its own table,
+    because the names differ between Scapy versions."""
+    if isinstance(name, int):
+        return name
+    return DHCPRevOptions.get(name, (None,))[0]
+
+
+def _domain_list(data):
+    """Decode option 119 (RFC 3397), DNS names with optional compression."""
+    names, pos = [], 0
+    while pos < len(data):
+        labels, cursor, end = [], pos, None
+        while data[cursor]:
+            length = data[cursor]
+            if length >= 0xC0:
+                target = (length & 0x3F) << 8 | data[cursor + 1]
+                end = end or cursor + 2
+                if target >= cursor:
+                    raise ValueError("Invalid compression pointer")
+                cursor = target
+                continue
+            label = data[cursor + 1:cursor + 1 + length]
+            if length > 63 or len(label) != length:
+                raise ValueError("Invalid label")
+            labels.append(label.decode("ascii"))
+            cursor += 1 + length
+            if len(labels) > 127:
+                raise ValueError("Name too long")
+        names.append(".".join(labels))
+        pos = end or cursor + 1
+    return ", ".join(names)
+
+
 def _format_option_value(opt_num, raw):
     """Turn raw Scapy option values into human-readable strings."""
     try:
+        if opt_num == 119 and isinstance(raw, bytes):
+            try:
+                return _domain_list(raw)
+            except (ValueError, IndexError):
+                return raw.hex()
         if isinstance(raw, (list, tuple)):
             return ", ".join(_format_single(v) for v in raw)
         if opt_num in (51, 58, 59):   # time values in seconds
@@ -192,10 +217,12 @@ def _format_option_value(opt_num, raw):
 
 def _format_single(v):
     if isinstance(v, bytes):
+        # Binary options such as 43 can be valid UTF-8 control characters.
         try:
-            return v.decode("utf-8").strip("\x00")
-        except Exception:
+            text = v.decode("utf-8").strip("\x00\r\n")
+        except UnicodeDecodeError:
             return v.hex()
+        return text if text.isprintable() and (text or not v) else v.hex()
     try:
         socket.inet_ntoa(v.to_bytes(4, "big") if isinstance(v, int) else v)
         return socket.inet_ntoa(v)

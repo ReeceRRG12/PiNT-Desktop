@@ -212,9 +212,13 @@ class PortScanTab:
             self._tree.insert("", "end", values=(label, d["service"]))
         open_count = len(results)
         host = self._scan_host
-        self._status.configure(
-            text=f"✅ {open_count} open port{'s' if open_count != 1 else ''} on {host}",
-            text_color=theme.SUCCESS if open_count > 0 else theme.FG_DIM)
+        if results:
+            self._status.configure(
+                text=f"✅ {open_count} open port{'s' if open_count != 1 else ''} on {host}",
+                text_color=theme.SUCCESS)
+        else:
+            self._status.configure(text=f"No open ports found on {host}", text_color=theme.FG_DIM)
+            self._detail.configure(text="Ports may be closed or filtered, or the host may be offline.")
         self._scan_btn.configure(state="normal")
         if results:
             self._copy_btn.configure(state="normal")

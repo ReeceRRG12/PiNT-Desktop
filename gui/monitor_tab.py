@@ -1,3 +1,4 @@
+import sys
 import threading
 import socket
 
@@ -77,15 +78,19 @@ def _get_link_stats(psutil_iface):
 
 
 def _get_counters(psutil_iface):
-    """Return (dropin, dropout, errin, errout) for a psutil interface name."""
+    """
+    Return (dropin, dropout, errin, errout) for a psutil interface name, or None
+    if the adapter has no counters. dropout is None on macOS, where psutil
+    always reports 0 because the system does not supply it.
+    """
     import psutil
     try:
         c = psutil.net_io_counters(pernic=True).get(psutil_iface)
         if not c:
-            return 0, 0, 0, 0
-        return c.dropin, c.dropout, c.errin, c.errout
+            return None
+        return c.dropin, None if sys.platform == "darwin" else c.dropout, c.errin, c.errout
     except Exception:
-        return 0, 0, 0, 0
+        return None
 
 
 class MonitorTab:
@@ -95,8 +100,6 @@ class MonitorTab:
     cable-test: drops or half-duplex negotiation often point to a bad cable
     or a mis-configured switch port.
     """
-
-    _POLL_MS = 2000
 
     def __init__(self, parent, root, app_state):
         self._root         = root
@@ -247,7 +250,13 @@ class MonitorTab:
     def _reset_counters(self):
         if self._psutil_iface:
             self._baseline = _get_counters(self._psutil_iface)
-            self._update_counter_display(0, 0, 0, 0)
+            self._show_counters(self._baseline)
+            # Drop any reading taken before the reset, then resume polling.
+            self._generation += 1
+            if self._after_id:
+                self._root.after_cancel(self._after_id)
+                self._after_id = None
+            self._poll()
 
     def _poll(self):
         if not self._running:
@@ -281,18 +290,36 @@ class MonitorTab:
 
         self._iface_val.configure(text=self._psutil_iface, text_color=theme.FG_DIM)
 
-        if self._baseline:
-            bi, bo, ei, eo = self._baseline
-            ci, co, cei, ceo = current
-            self._update_counter_display(ci - bi, co - bo, cei - ei, ceo - eo)
+        self._show_counters(current)
 
         self._after_id = self._root.after(self._state.settings.monitor_poll_ms, self._poll)
 
-    def _update_counter_display(self, dropin, dropout, errin, errout):
-        def _colour(n):
-            return theme.SUCCESS if n == 0 else theme.ERROR
+    def _show_counters(self, current):
+        """Show the change since the baseline. Unknown stays unknown, never zero."""
+        if current is None:
+            # The adapter has gone. Its counters may restart when it returns.
+            self._baseline = None
+            self._update_counter_display(None, None, None, None)
+            return
+        if self._baseline is None or any(
+                now is not None and start is not None and now < start
+                for now, start in zip(current, self._baseline)):
+            self._baseline = current
+            self._status.configure(
+                text=f"Monitoring {self._psutil_iface}. Counters restarted when the adapter returned.",
+                text_color=theme.WARNING)
+        self._update_counter_display(*(
+            None if now is None or start is None else now - start
+            for now, start in zip(current, self._baseline)))
 
-        self._dropin_val.configure( text=str(dropin),  text_color=_colour(dropin))
-        self._dropout_val.configure(text=str(dropout), text_color=_colour(dropout))
-        self._errin_val.configure(  text=str(errin),   text_color=_colour(errin))
-        self._errout_val.configure( text=str(errout),  text_color=_colour(errout))
+    def _update_counter_display(self, dropin, dropout, errin, errout):
+        def _text(n):
+            return "—" if n is None else str(n)
+
+        def _colour(n):
+            return theme.FG_DIM if n is None else theme.SUCCESS if n == 0 else theme.ERROR
+
+        self._dropin_val.configure( text=_text(dropin),  text_color=_colour(dropin))
+        self._dropout_val.configure(text=_text(dropout), text_color=_colour(dropout))
+        self._errin_val.configure(  text=_text(errin),   text_color=_colour(errin))
+        self._errout_val.configure( text=_text(errout),  text_color=_colour(errout))

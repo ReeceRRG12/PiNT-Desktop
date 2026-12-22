@@ -1,3 +1,4 @@
+import errno
 import socket
 import math
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -79,6 +80,15 @@ SERVICE_NAMES = {
 }
 
 
+# connect_ex results that say nothing about the port itself. Winsock codes are
+# listed too, because errno does not map all of them on every Python version.
+_UNREACHABLE = {
+    getattr(errno, name) for name in
+    ("ENETDOWN", "ENETUNREACH", "EHOSTDOWN", "EHOSTUNREACH", "EADDRNOTAVAIL")
+    if hasattr(errno, name)
+} | {10049, 10050, 10051, 10064, 10065}
+
+
 # ── Scanner ───────────────────────────────────────────────────────────────────
 
 def scan_ports(host, ports, timeout=1.0,
@@ -91,12 +101,16 @@ def scan_ports(host, ports, timeout=1.0,
 
     done_callback(results: list[dict]) — called from the background thread
     when the scan finishes.  Each dict: {"port": int, "service": str}.
+
+    Raises OSError if no port could be tested because the host or network is
+    unreachable, so that is never reported as every port being closed.
     """
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("Timeout must be a finite positive number")
     open_ports = []
     total      = len(ports)
     completed  = 0
+    unreachable = 0
     # Resolve once before starting workers. A DNS failure is a scan error,
     # not evidence that every requested port is closed.
     address = socket.gethostbyname(host) if total else host
@@ -104,21 +118,24 @@ def scan_ports(host, ports, timeout=1.0,
     def _check(port):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout)
-            result = sock.connect_ex((address, port))
-        return port if result == 0 else None
+            return sock.connect_ex((address, port))
 
     with ThreadPoolExecutor(max_workers=min(200, len(ports) or 1)) as ex:
         futures = {ex.submit(_check, p): p for p in ports}
         for future in as_completed(futures):
             completed += 1
-            port = future.result()
-            if port is not None:
+            port, result = futures[future], future.result()
+            unreachable += result in _UNREACHABLE
+            if result == 0:
                 open_ports.append({
                     "port":    port,
                     "service": SERVICE_NAMES.get(port, ""),
                 })
             if progress_callback:
                 progress_callback(completed, total)
+
+    if total and unreachable == total:
+        raise OSError(f"Cannot reach {host}. Check the cable, adapter and address.")
 
     open_ports.sort(key=lambda x: x["port"])
 
