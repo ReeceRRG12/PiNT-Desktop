@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 import psutil
 
@@ -14,6 +14,7 @@ from gui.export_tab import ExportTab
 from gui.monitor_tab import _find_psutil_iface
 from gui.mdns_tab import MdnsTab
 from gui.portscan_tab import PortScanTab
+from gui.widgets import redraw_when_shown
 from pint import PiNTApp
 from session import SessionManager
 
@@ -121,6 +122,76 @@ class AppCallbackTests(unittest.TestCase):
         self.assertEqual(summaries, ["192.0.2.10 (DHCP status unavailable)",
                                     "192.0.2.11 (static)",
                                     "192.0.2.12 via 192.0.2.1"])
+
+
+class RedrawTests(unittest.TestCase):
+    """Tk 8.6 on macOS can leave a page blank when it is hidden and then shown again."""
+
+    children = {".page": [".page.card"], ".page.card": [".page.card.text"], ".page.card.text": [],
+                ".menu": [], ".hidden": [".hidden.text"], ".hidden.text": []}
+
+    def _tk(self, command, action, path, *options):
+        if command == "event":
+            self.assertEqual((action, *options),
+                             ("generate", "<Expose>", "-width", 300, "-height", 200))
+            self.drawn.append(path)
+        return {"exists": int(path in self.children), "viewable": int("hidden" not in path),
+                "children": " ".join(self.children.get(path, ())),
+                "width": 300, "height": 200}.get(action)
+
+    def _watch(self, platform="darwin", version=8.6):
+        root, self.drawn = Mock(), []
+        root.tk.call.side_effect = self._tk
+        root.tk.splitlist.side_effect = str.split
+        with patch("gui.widgets.sys.platform", platform), patch(
+                "gui.widgets.tk.TkVersion", version):
+            redraw_when_shown(root)
+        return root
+
+    def _show(self, root, *paths):
+        shown = root.bind_all.call_args.args[1]
+        for path in paths:
+            shown(SimpleNamespace(widget=path))
+
+    def test_everything_that_reappears_is_redrawn_once(self):
+        root = self._watch()
+        root.bind_all.assert_called_once_with("<Map>", ANY, add="+")
+        self._show(root, ".page.card", ".page", ".menu")
+        self.assertEqual(self.drawn, [])
+        root.after_idle.assert_called_once()
+        root.after_idle.call_args.args[0]()
+        self.assertCountEqual(self.drawn, [".page", ".page.card", ".page.card.text", ".menu"])
+
+    def test_hidden_and_closed_parts_are_left_alone(self):
+        root = self._watch()
+        self._show(root, ".hidden", ".closed")
+        root.after_idle.call_args.args[0]()
+        self.assertEqual(self.drawn, [])
+
+    def test_each_later_change_is_redrawn_too(self):
+        root = self._watch()
+        for _ in range(2):
+            self._show(root, ".menu")
+            root.after_idle.call_args.args[0]()
+        self.assertEqual(root.after_idle.call_count, 2)
+        self.assertEqual(self.drawn, [".menu", ".menu"])
+
+    def test_windows_and_tk_9_do_not_need_it(self):
+        for platform, version in (("win32", 8.6), ("darwin", 9.0)):
+            with self.subTest(platform=platform, version=version):
+                self._watch(platform, version).bind_all.assert_not_called()
+
+    def test_app_starts_watching_before_it_builds_its_pages(self):
+        steps, root = Mock(), Mock()
+        with patch("pint.InterfacePicker", return_value=SimpleNamespace(result=None)), patch(
+                "pint.ttk.Style"), patch("gui.theme.apply_scrollbar_style"), patch(
+                "gui.scale_manager.window_size", return_value=(1000, 700)), patch(
+                "pint._load_icon"), patch("pint.widgets.redraw_when_shown", steps.watch), patch.object(
+                PiNTApp, "_build_sidebar", steps.sidebar), patch.object(
+                PiNTApp, "_build_content", steps.content), patch.object(PiNTApp, "_navigate"):
+            PiNTApp(root)
+        self.assertEqual([call[0] for call in steps.mock_calls], ["watch", "sidebar", "content"])
+        steps.watch.assert_called_once_with(root)
 
 
 class MdnsExportTests(unittest.TestCase):

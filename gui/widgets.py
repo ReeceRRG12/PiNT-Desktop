@@ -9,9 +9,41 @@ import tkinter as tk
 from tkinter import ttk
 import ipaddress
 import re
+import sys
 
 import customtkinter as ctk
 from gui import theme
+
+
+def redraw_when_shown(root):
+    """Redraw anything that is hidden and then shown again.
+
+    Tk 8.6 on macOS, which the packaged app uses, can leave it blank until the window is resized.
+    """
+    if sys.platform != "darwin" or tk.TkVersion >= 9:
+        return
+    call, waiting = root.tk.call, []
+
+    def shown(event):
+        if not waiting:
+            root.after_idle(redraw)
+        waiting.append(str(event.widget))
+
+    def redraw():
+        # Ask Tk itself for the children: CustomTkinter leaves its own drawing areas out.
+        paths, done = waiting[:], set()
+        waiting.clear()
+        while paths:
+            path = paths.pop()
+            if path in done or not call("winfo", "exists", path):
+                continue
+            done.add(path)
+            if call("winfo", "viewable", path):
+                call("event", "generate", path, "<Expose>", "-width", call("winfo", "width", path),
+                     "-height", call("winfo", "height", path))
+                paths.extend(root.tk.splitlist(call("winfo", "children", path)))
+
+    root.bind_all("<Map>", shown, add="+")
 
 
 def description(parent, text):

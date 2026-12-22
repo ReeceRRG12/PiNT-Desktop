@@ -8,7 +8,7 @@ import customtkinter as ctk
 from session import SessionManager
 from app_settings import AppSettings
 from updater import APP_VERSION, REPOSITORY
-from gui import theme
+from gui import theme, widgets
 from gui.updates import UpdateControl
 from gui.interface_picker import InterfacePicker, get_iface_display
 from gui.port_tab     import PortTab
@@ -112,6 +112,7 @@ class PiNTApp:
         self._active_panel = None
         self._panels       = {}
 
+        widgets.redraw_when_shown(root)
         self._build_sidebar()
         self._build_content()
 
