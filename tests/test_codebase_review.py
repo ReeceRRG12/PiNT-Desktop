@@ -47,7 +47,10 @@ CDP_FRAME = cisco(b"\x20\x00", b"\x02\xb4\x00\x00",
 
 class DhcpOptionTests(unittest.TestCase):
     def options(self, *options):
-        ack = Ether(bytes(Ether() / IP() / UDP(sport=67, dport=68) / BOOTP(op=2, xid=7, chaddr=MAC) /
+        # Set every address. Scapy looks up a real adapter for any left out.
+        ack = Ether(bytes(Ether(src="02:00:00:00:00:02", dst="02:00:00:00:00:01") /
+                          IP(src="192.0.2.1", dst="192.0.2.9") /
+                          UDP(sport=67, dport=68) / BOOTP(op=2, xid=7, chaddr=MAC) /
                           DHCP(options=[("message-type", 5), *options, "end"])))
         with patch.object(ip_info, "sniff", return_value=[ack]), patch.object(
                 ip_info, "get_if_addr", return_value="192.0.2.9"), patch.object(
@@ -291,7 +294,7 @@ class SessionAndMdnsTests(unittest.TestCase):
         tab.scan_btn.configure.assert_called_with(state="normal")
 
     def test_query_failure_keeps_devices_already_found_and_warns(self):
-        packet = IP(bytes(IP(src="192.0.2.5") / UDP(sport=5353, dport=5353) / DNS(
+        packet = IP(bytes(IP(src="192.0.2.5", dst="224.0.0.251") / UDP(sport=5353, dport=5353) / DNS(
             qr=1, an=[DNSRR(rrname="_ipp._tcp.local.", type="PTR", rdata="Printer._ipp._tcp.local.")])))
         session = SessionManager()
         tab = self.mdns_tab(session)
