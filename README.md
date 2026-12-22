@@ -1,7 +1,7 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-1.8.7-blue)
+![Source version](https://img.shields.io/badge/source-1.9.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
@@ -20,6 +20,7 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **Quick Launch buttons:** once a management IP is found, SSH via macOS Terminal or Windows PuTTY/OpenSSH, optional Telnet clients, and HTTP/HTTPS in your browser
 - **Port Monitor tab:** displays negotiated link speed and duplex; tracks dropped and errored packets since monitoring started for basic cable-test feedback
 - **[PiNT Flow](docs/flow/README.md)** finds advertised Flow servers on the selected adapter and measures LAN upload and download speeds. Choose a limited test for diagnostics or use the separate iPerf3 client and five-minute server.
+- **[PiNT Tap](docs/tap/README.md)** listens at one switch port on a Dante or AES67 network. It shows the IGMP querier, PTP clock leaders and Dante devices, and flags likely multicast faults.
 - **mDNS / Bonjour browser:** discovers devices broadcasting on the local network
 - **Simple / Full view toggle:** clean view for quick reference, full view for Bonjour gateway config
 - **mDNS address resolution:** prefers advertised SRV-target A/AAAA records, using the packet source as a fallback; proxy responses retain the service device address
@@ -90,7 +91,7 @@ The SHA-256 check detects corruption. Publisher signing remains a separate step.
 - Windows 10/11, or macOS with a build matching Apple Silicon / Intel.
 - Wired Ethernet connected to a managed switch for LLDP/CDP port identification.
 - For a [PiNT Flow Quick Test](docs/flow/README.md), use an authorised server that accepts two connections. On macOS, select Wi-Fi to test it even with Ethernet attached. Flow works without packet capture.
-- Packet capture access for Port ID, ARP, mDNS capture, and DHCP scope probing.
+- Packet capture access for Port ID, ARP, mDNS capture, PiNT Tap and DHCP scope probing.
 - SSH: macOS Terminal, or PuTTY/Windows OpenSSH. Telnet needs an optional client.
 
 On **Windows**, install [Npcap](https://npcap.com/#download) with permissions
@@ -109,6 +110,21 @@ The Windows executable is unsigned. Mac builds are ad-hoc signed,
 warnings or launch restrictions may apply. CI builds Windows x64, Apple Silicon
 and Intel packages and runs offline tests. Physical network capture acceptance
 testing and Apple distribution signing/notarisation remain outstanding.
+
+## What's new in 1.9.0
+
+- Add **Diagnose → PiNT Tap** for Dante and AES67 networks. One page shows the IGMP
+  querier, the PTP clock leader and the Dante devices heard at this port.
+- Flag two leaders in one clock domain as a likely multicast fault. One PTPv1 and one
+  PTPv2 leader is treated as normal, because AES67 uses both.
+- Show whether other devices' IGMP joins reach this port, which suggests that multicast
+  is not being filtered on the way.
+- Copy a plain summary for a ticket.
+- Open faster on Mac. Once you choose an adapter, the main window is ready in about 3
+  seconds instead of about 8 on an Apple Silicon Mac.
+- PiNT Tap was tested with made-up packets and two short live runs on a network with no AV
+  equipment. It has not yet met real Dante devices. See the
+  [release notes](docs/release-notes-1.9.0.md) and [field guide](docs/tap/README.md).
 
 ## What's new in 1.8.7
 
@@ -251,7 +267,8 @@ PiNT-Desktop/
 │   ├── About.png
 │   ├── ARP.png
 │   ├── PortScanner.png
-│   └── SNMP.png
+│   ├── SNMP.png
+│   └── Tap.png
 ├── network/              # Network scanners, parsers and queries
 │   ├── __init__.py
 │   ├── scanner.py            # LLDP/CDP packet capture
@@ -259,6 +276,9 @@ PiNT-Desktop/
 │   ├── cdp_parser.py         # CDP protocol parser
 │   ├── mdns_scanner.py       # mDNS / Bonjour discovery; IPs read from packet source
 │   ├── flow_discovery.py     # PiNT Flow server discovery on the selected IPv4 adapter
+│   ├── tap_packets.py        # IGMP, PTP and Dante packet reading and building
+│   ├── tap_state.py          # PiNT Tap results and fault rules
+│   ├── tap_listener.py       # PiNT Tap capture on the selected adapter
 │   ├── arp_scanner.py        # ARP subnet sweep
 │   ├── port_scanner.py       # TCP connect port scanner
 │   ├── snmp_query.py         # SNMP v1/v2c GET & WALK (raw UDP, no dependencies)
@@ -276,6 +296,7 @@ PiNT-Desktop/
     ├── ip_tab.py             # IP Info & DHCP tab
     ├── monitor_tab.py        # Port Monitor tab (link speed, packet drops)
     ├── flow_tab.py           # PiNT Flow client, temporary server and results
+    ├── tap_tab.py            # PiNT Tap overview, clocks and querier
     ├── arp_tab.py            # ARP Scanner tab
     ├── portscan_tab.py       # Port Scanner tab
     ├── snmp_tab.py           # SNMP Query tab
@@ -307,6 +328,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v1.9.0](docs/release-notes-1.9.0.md)** | PiNT Tap for Dante and AES67 networks: IGMP querier, PTP clock leaders, Dante devices and multicast filtering; faster opening on Mac; 87 new tests |
 | **[v1.8.7](docs/release-notes-1.8.7.md)** | Port ID, DHCP, CDP, SNMP, Monitor, Port Scanner, mDNS and session fixes; Mac DMG downloads; 25 new regression tests |
 | **[v1.8.6](docs/flow/README.md)** | Flow server discovery, single-screen test setup and separate upload and download results |
 | **[v1.8.5](docs/flow/README.md)** | Native PiNT Flow LAN speed test, limited diagnostics and offline simulation |
@@ -357,6 +379,7 @@ PiNT-Desktop/
 - [x] **v1.7.0** adds manual and opt-in launch checks, release notes and verified downloads
 - [x] **v1.8.0** adds iPerf3 testing under Diagnose → PiNT Flow
 - [x] **v1.8.7** fixes nine bugs in port, DHCP, SNMP and scan results, and adds Mac DMG downloads
+- [x] **v1.9.0** adds PiNT Tap for Dante and AES67 networks under Diagnose → PiNT Tap, and opens faster on Mac
 - [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation
 
 ---
