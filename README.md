@@ -1,7 +1,7 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-1.8.6-blue)
+![Source version](https://img.shields.io/badge/source-1.8.7-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
@@ -15,7 +15,7 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **Live LLDP & CDP capture:** detects both protocols simultaneously
 - **Auto protocol detection:** works with Cisco (CDP) and all other vendors (LLDP)
 - **Multi-vendor LLDP support:** tested with TP-Link, Ruckus, UniFi and more
-- **Port ID card layout:** Switch, Port, Protocol, Model, IP and VLAN displayed as live info cards
+- **Port ID card layout:** Switch, Port, Protocol, Model, IP and VLAN displayed as live info cards. If the switch also sends a port description or ID, it appears beneath the port
 - **Network adapter picker:** detects all interfaces on launch, lets you choose the right one with a recommended highlight; remembers selection for the session
 - **Quick Launch buttons:** once a management IP is found, SSH via macOS Terminal or Windows PuTTY/OpenSSH, optional Telnet clients, and HTTP/HTTPS in your browser
 - **Port Monitor tab:** displays negotiated link speed and duplex; tracks dropped and errored packets since monitoring started for basic cable-test feedback
@@ -23,7 +23,7 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **mDNS / Bonjour browser:** discovers devices broadcasting on the local network
 - **Simple / Full view toggle:** clean view for quick reference, full view for Bonjour gateway config
 - **mDNS address resolution:** prefers advertised SRV-target A/AAAA records, using the packet source as a fallback; proxy responses retain the service device address
-- **Extended IP & DHCP tab:** full adapter detail including DHCP server, scope options and lease info
+- **Extended IP & DHCP tab:** full adapter detail including DHCP server, lease info and scope options such as TFTP servers (66 and 150), boot file and search domains
 - **Colour-coded DHCP options:** flags standard, notable and unknown scope options at a glance
 - **ARP Scanner:** sweeps the local subnet with ARP to discover all active devices; shows IP, MAC and hostname; auto-detects subnet from selected adapter; one-click XLSX export for loading into PiNT Live
 - **Port Scanner:** TCP connect-scan any host with presets (Top 20, Top 100, Web) or a custom port range; shows open ports with service name hints and a live progress bar
@@ -47,10 +47,11 @@ Download the [latest stable release of PiNT Desktop](https://github.com/ReeceRRG
 Choose the file ending in the suffix for your device.
 
 - Windows x64 uses `-windows-x64.exe`
-- Mac with Apple Silicon uses `-macos-arm64.zip`
-- Mac with Intel uses `-macos-x64.zip`
+- Mac with Apple Silicon uses `-macos-arm64.dmg`
+- Mac with Intel uses `-macos-x64.dmg`
 
-No Python installation is required. Extract the Mac ZIP to access `PiNT.app`.
+No Python installation is required. Open the Mac DMG and drag `PiNT.app` to Applications.
+The same Mac app is also available as a ZIP, which the in-app updater downloads.
 You can also download [v1.6.0](https://github.com/ReeceRRG12/PiNT-Desktop/releases/tag/v1.6.0).
 The `stable` branch tracks the published stable source.
 
@@ -108,6 +109,17 @@ The Windows executable is unsigned. Mac builds are ad-hoc signed,
 warnings or launch restrictions may apply. CI builds Windows x64, Apple Silicon
 and Intel packages and runs offline tests. Physical network capture acceptance
 testing and Apple distribution signing/notarisation remain outstanding.
+
+## What's new in 1.8.7
+
+- Show DHCP options 44, 66, 67 and 150, which were missing from IP Info & DHCP.
+- Keep the switch's own port name when a port also has a description, and show both.
+- Show the hardware model and native VLAN from CDP. Ignore UDLD, VTP and DTP frames.
+- Show SNMP MAC addresses correctly, and show unavailable Monitor counters as unknown.
+- Report an unreachable network in Port Scanner, keep mDNS devices already found if a
+  query fails, and discard results from a scan running during Clear Session.
+- Add DMG downloads for Mac and 25 offline regressions. See the
+  [release notes](docs/release-notes-1.8.7.md) for details and limits.
 
 ## What's new in 1.6.0
 
@@ -187,6 +199,7 @@ python -m PyInstaller --noconfirm pint.spec
 # macOS: dist/PiNT.app (architecture follows the build Python)
 python -m PyInstaller --noconfirm pint-macos.spec
 codesign --verify --deep --strict dist/PiNT.app
+bash scripts/make_dmg.sh dist/PiNT.app dist/PiNT.dmg
 ```
 
 If `codesign` reports Finder metadata in a synced workspace, stage the macOS build
@@ -199,7 +212,8 @@ requests and pushes to main; these are not automatically published releases.
 For each stable release, keep the version in `updater.py`, `version_info.txt`
 and `pint-macos.spec` in sync. Use tag `vX.Y.Z` and upload
 `PiNT-X.Y.Z-windows-x64.exe`, `PiNT-X.Y.Z-macos-arm64.zip` and
-`PiNT-X.Y.Z-macos-x64.zip`. Include `PiNT-Desktop-engine-notices.zip` and
+`PiNT-X.Y.Z-macos-x64.zip`. Add the matching `.dmg` for each Mac as the manual
+download. Include `PiNT-Desktop-engine-notices.zip` and
 `cygwin-3.6.12-1-src.tar.xz` from the matching `pint-windows-engine-source`
 artifact alongside the Windows EXE. See [third-party notices](THIRD_PARTY.md).
 Include these files in the checksums. Confirm GitHub reports each asset as uploaded
@@ -293,6 +307,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v1.8.7](docs/release-notes-1.8.7.md)** | Port ID, DHCP, CDP, SNMP, Monitor, Port Scanner, mDNS and session fixes; Mac DMG downloads; 25 new regression tests |
 | **[v1.8.6](docs/flow/README.md)** | Flow server discovery, single-screen test setup and separate upload and download results |
 | **[v1.8.5](docs/flow/README.md)** | Native PiNT Flow LAN speed test, limited diagnostics and offline simulation |
 | **[v1.8.0](docs/release-notes-1.8.0.md)** | PiNT Flow client, temporary server, adapter checks and session exports |
@@ -341,6 +356,7 @@ PiNT-Desktop/
 - [x] **v1.6.0**: stability review and repairs; stable publication approved with the documented platform limitations
 - [x] **v1.7.0** adds manual and opt-in launch checks, release notes and verified downloads
 - [x] **v1.8.0** adds iPerf3 testing under Diagnose → PiNT Flow
+- [x] **v1.8.7** fixes nine bugs in port, DHCP, SNMP and scan results, and adds Mac DMG downloads
 - [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation
 
 ---

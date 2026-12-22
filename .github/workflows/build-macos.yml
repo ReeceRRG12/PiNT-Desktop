@@ -62,9 +62,13 @@ jobs:
           python -m unittest discover -s tests -v
       - name: Archive app preserving symlinks
         run: ditto -c -k --sequesterRsrc --keepParent dist/PiNT.app dist/PiNT-macos-${{ matrix.architecture }}.zip
+      - name: Build and check the disk image
+        run: bash scripts/make_dmg.sh dist/PiNT.app dist/PiNT-macos-${{ matrix.architecture }}.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: pint-macos-${{ matrix.architecture }}
-          path: dist/PiNT-macos-${{ matrix.architecture }}.zip
+          path: |
+            dist/PiNT-macos-${{ matrix.architecture }}.zip
+            dist/PiNT-macos-${{ matrix.architecture }}.dmg
           if-no-files-found: error
           retention-days: 30
