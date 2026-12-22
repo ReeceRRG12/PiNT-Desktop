@@ -31,6 +31,20 @@ def _row(parent, pad=4):
     return frame
 
 
+def _page(parent):
+    """Scrollable page. On macOS its contents stay hidden until it is first on screen.
+
+    CTk's canvas maps its contents straight away, even off screen, and Tk on macOS then
+    redraws the whole window for every widget it places. That was most of the launch time.
+    """
+    page = ctk.CTkScrollableFrame(parent, fg_color="transparent", scrollbar_button_color=t.DIVIDER)
+    if sys.platform == "darwin":
+        canvas = page.master
+        canvas.itemconfigure("all", state="hidden")
+        canvas.bind("<Configure>", lambda event: canvas.itemconfigure("all", state="normal"), add="+")
+    return page
+
+
 def _label(parent, text="", size=13, colour=t.FG_DIM, bold=False):
     label = ctk.CTkLabel(parent, text=text, text_color=colour, anchor="w", justify="left",
                          height=20, wraplength=490, font=t.font(size, "bold" if bold else "normal"))
@@ -171,9 +185,7 @@ class FlowTab:
         self._progress = widgets.scan_progressbar(panel, mode="determinate", maximum=1,
                                                   side="bottom", fill="x", pady=(3, 0))
         self._progress.pack_forget()
-        self._pages = {name: ctk.CTkScrollableFrame(panel, fg_color="transparent",
-                                                    scrollbar_button_color=t.DIVIDER)
-                       for name in _VIEWS}
+        self._pages = {name: _page(panel) for name in _VIEWS}
         self._native(self._pages["Native"])
         self._client(self._pages["Client"])
         self._server(self._pages["Server"])
@@ -269,6 +281,10 @@ class FlowTab:
         self._result_note = _label(self._overview)
         self._report = ctk.CTkTextbox(page, height=172, wrap="word", fg_color=t.PANEL,
                                       text_color=t.FG, font=t.font(13), padx=12, pady=8)
+        # While the page is hidden the text has no size, so CTk would lay out its scrollbars
+        # again every 200 ms. This minimum, below the normal size, prevents that.
+        self._report.grid_columnconfigure(0, minsize=400)
+        self._report.grid_rowconfigure(0, minsize=140)
         self._result_tools = tools = _row(page)
         self._again = _button(tools, "Run again", self._repeat)
         self._retry = _button(tools, "Retry missing", lambda: self._repeat(True))

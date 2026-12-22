@@ -6,9 +6,9 @@ from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 import unittest
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import ANY, MagicMock, Mock, patch
 
-from gui.flow_tab import FlowTab, _VIEWS
+from gui.flow_tab import FlowTab, _VIEWS, _page
 from network import flow_engine as engine
 from network.flow_discovery import Server
 from network.flow_exchange import summary
@@ -49,6 +49,21 @@ class NavigationTests(unittest.TestCase):
         FlowTab._show(tab, "Server")
         pages["Client"].pack_forget.assert_called_once_with()
         pages["Server"].pack.assert_called_with(fill="both", expand=True)
+
+    def test_mac_page_contents_stay_hidden_until_the_page_has_a_size(self):
+        with patch("gui.flow_tab.ctk.CTkScrollableFrame"), patch("gui.flow_tab.sys.platform", "darwin"):
+            canvas = _page(Mock()).master
+        canvas.itemconfigure.assert_called_once_with("all", state="hidden")
+        # Keep CTk's own handler, which fits the contents to the width of the page.
+        canvas.bind.assert_called_once_with("<Configure>", ANY, add="+")
+        canvas.bind.call_args.args[1](Mock())
+        canvas.itemconfigure.assert_called_with("all", state="normal")
+
+    def test_windows_page_is_left_alone(self):
+        with patch("gui.flow_tab.ctk.CTkScrollableFrame"), patch("gui.flow_tab.sys.platform", "win32"):
+            canvas = _page(Mock()).master
+        canvas.itemconfigure.assert_not_called()
+        canvas.bind.assert_not_called()
 
 
 class EngineSelectionTests(unittest.TestCase):
