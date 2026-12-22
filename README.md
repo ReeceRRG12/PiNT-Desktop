@@ -120,8 +120,8 @@ testing and Apple distribution signing/notarisation remain outstanding.
 - Show whether other devices' IGMP joins reach this port, which suggests that multicast
   is not being filtered on the way.
 - Copy a plain summary for a ticket.
-- Open faster on Mac. Once you choose an adapter, the main window is ready in about 3
-  seconds instead of about 8 on an Apple Silicon Mac.
+- Fix blank pages on Mac. Going back to a PiNT Flow page could show nothing until the
+  window was resized. The custom port boxes and Flow's Export menu had the same fault.
 - PiNT Tap was tested with made-up packets and two short live runs on a network with no AV
   equipment. It has not yet met real Dante devices. See the
   [release notes](docs/release-notes-1.9.0.md) and [field guide](docs/tap/README.md).
@@ -328,7 +328,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
-| **[v1.9.0](docs/release-notes-1.9.0.md)** | PiNT Tap for Dante and AES67 networks: IGMP querier, PTP clock leaders, Dante devices and multicast filtering; faster opening on Mac; 87 new tests |
+| **[v1.9.0](docs/release-notes-1.9.0.md)** | PiNT Tap for Dante and AES67 networks: IGMP querier, PTP clock leaders, Dante devices and multicast filtering; blank pages fixed on Mac; 92 new tests |
 | **[v1.8.7](docs/release-notes-1.8.7.md)** | Port ID, DHCP, CDP, SNMP, Monitor, Port Scanner, mDNS and session fixes; Mac DMG downloads; 25 new regression tests |
 | **[v1.8.6](docs/flow/README.md)** | Flow server discovery, single-screen test setup and separate upload and download results |
 | **[v1.8.5](docs/flow/README.md)** | Native PiNT Flow LAN speed test, limited diagnostics and offline simulation |
@@ -379,7 +379,7 @@ PiNT-Desktop/
 - [x] **v1.7.0** adds manual and opt-in launch checks, release notes and verified downloads
 - [x] **v1.8.0** adds iPerf3 testing under Diagnose → PiNT Flow
 - [x] **v1.8.7** fixes nine bugs in port, DHCP, SNMP and scan results, and adds Mac DMG downloads
-- [x] **v1.9.0** adds PiNT Tap for Dante and AES67 networks under Diagnose → PiNT Tap, and opens faster on Mac
+- [x] **v1.9.0** adds PiNT Tap for Dante and AES67 networks under Diagnose → PiNT Tap, and fixes pages that could go blank on Mac
 - [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation
 
 ---

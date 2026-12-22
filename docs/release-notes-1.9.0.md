@@ -1,6 +1,6 @@
 # PiNT Desktop 1.9.0
 
-This release adds **Diagnose → PiNT Tap**, which checks the multicast side of a Dante or AES67 network from one switch port. It also opens faster on Mac.
+This release adds **Diagnose → PiNT Tap**, which checks the multicast side of a Dante or AES67 network from one switch port. It also fixes pages that could go blank on Mac.
 
 ## PiNT Tap
 
@@ -17,7 +17,8 @@ The [field guide](https://github.com/ReeceRRG12/PiNT-Desktop/blob/v1.9.0/docs/ta
 
 ## Other changes
 
-- **Faster opening on Mac:** once you choose an adapter, the main window is ready in about 3 seconds instead of about 8. This was measured on an Apple Silicon Mac. Windows is unchanged.
+- **Blank pages on Mac:** going back to a PiNT Flow page could show nothing until the window was resized. The Port Scanner's custom port boxes and Flow's Export menu could also come up empty. PiNT now redraws them each time they appear. Windows is unchanged.
+- **Running from source on Mac:** with Tk 9, the main window opens in about 3 seconds instead of about 8 once you choose an adapter. The downloadable Mac apps use Tk 8.6 and never had that delay.
 - The sidebar entries sit slightly closer together to make room for the new page.
 
 ## Updating
@@ -34,4 +35,4 @@ The Windows build is unsigned. The Mac builds use ad hoc signatures and have no 
 
 PiNT Tap has been tested offline with made-up packets, including 85 new tests, and in two three-minute runs on a live network with no AV equipment. It found the router's IGMP querier and correctly reported no clock and no Dante devices. In the second run, the multicast filtering check correctly picked out another computer's join. That network does not filter multicast, so the check has not been tried with IGMP snooping on. PiNT Tap has not yet been tried with Dante equipment, a managed switch or Windows. The field guide lists the first checks to make. Use a test system rather than a live show.
 
-The faster opening was checked in a packaged Apple Silicon app. All four PiNT Flow pages looked identical to the previous version at two window sizes. Intel Macs have not been checked.
+The blank page fix was checked on an Apple Silicon Mac with the Python and Tk versions used in the downloads, for both Apple Silicon and Intel. Each page and menu was hidden and shown again, then compared with a full redraw. It has not been tried on a real Intel Mac.
