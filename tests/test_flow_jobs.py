@@ -222,7 +222,7 @@ class CallbackTests(unittest.TestCase):
         app = PiNTApp.__new__(PiNTApp)
         app.root = app._iface_label = Mock()
         app._state = SimpleNamespace(selected_iface="en4", adapter_generation=0)
-        app._flow_tab, app._monitor_tab, app._arp_tab = Mock(), Mock(), Mock()
+        app._flow_tab, app._monitor_tab, app._arp_tab, app._tap_tab = Mock(), Mock(), Mock(), Mock()
         with patch("pint.get_iface_display"), patch("pint.InterfacePicker") as picker:
             for result, cancelled in ((None, True), ("en4", False), ("en3", False)):
                 picker.return_value = SimpleNamespace(result=result, cancelled=cancelled)
@@ -230,6 +230,7 @@ class CallbackTests(unittest.TestCase):
         app._flow_tab.on_interface_changed.assert_called_once()
         app._monitor_tab._stop.assert_called_once()
         app._arp_tab.on_interface_changed.assert_called_once()
+        app._tap_tab.on_interface_changed.assert_called_once()
         self.assertEqual(app._state.adapter_generation, 1)
 
     def test_clear_during_job_rejects_stale_card_and_terminal_update(self):

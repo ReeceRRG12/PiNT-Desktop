@@ -97,7 +97,7 @@ class AppCallbackTests(unittest.TestCase):
         app.root = Mock()
         app._state = SimpleNamespace(selected_iface="en9")
         app._iface_label = Mock()
-        app._monitor_tab, app._arp_tab = Mock(), Mock()
+        app._monitor_tab, app._arp_tab, app._tap_tab = Mock(), Mock(), Mock()
         app._change_interface()
         self.assertIsNone(app._state.selected_iface)
         app._iface_label.configure.assert_called_once_with(text="Auto-detect")

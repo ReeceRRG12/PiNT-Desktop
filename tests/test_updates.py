@@ -155,6 +155,12 @@ class PackagingTests(unittest.TestCase):
         self.assertIn(f"PiNT Desktop {version}", mac)
         self.assertIn("flags=0x2" if beta else "flags=0x0", windows)
 
+    def test_every_tap_module_is_packaged_for_windows(self):
+        root = Path(__file__).resolve().parents[1]
+        spec = (root / "pint.spec").read_text(encoding="utf-8")
+        for path in (*root.glob("network/tap_*.py"), root / "gui/tap_tab.py"):
+            self.assertIn(f"'{path.parent.name}.{path.stem}'", spec)
+
 
 class DownloadTests(unittest.TestCase):
     def setUp(self):

@@ -17,6 +17,7 @@ from gui.ip_tab       import IpTab
 from gui.export_tab   import ExportTab
 from gui.monitor_tab  import MonitorTab
 from gui.flow_tab import FlowTab
+from gui.tap_tab import TapTab
 from network.flow_path import Attachment
 from gui.settings_tab import SettingsTab
 from gui.arp_tab      import ArpTab
@@ -67,7 +68,7 @@ class PiNTApp:
         "port": "Identify switch port", "mdns": "Discover services",
         "arp": "Find network devices", "ip": "IP & DHCP details",
         "monitor": "Monitor connection", "portscan": "Scan TCP ports",
-        "flow": "PiNT Flow",
+        "flow": "PiNT Flow", "tap": "PiNT Tap: AV over IP",
         "snmp": "Query SNMP", "export": "Session & export",
         "settings": "Settings", "about": "About PiNT",
     }
@@ -98,6 +99,7 @@ class PiNTApp:
             "ip":       _load_icon("IP_Info.png"),
             "monitor":  _load_icon("Monitor.png"),
             "flow":     _load_icon("Monitor.png"),
+            "tap":      _load_icon("Tap.png"),
             "export":   _load_icon("Export.png"),
             "settings": _load_icon("settings.png"),
             "about":    _load_icon("About.png"),
@@ -148,13 +150,13 @@ class PiNTApp:
         groups = [
             ("DISCOVER", [("port", "Port ID"), ("mdns", "mDNS / Bonjour"), ("arp", "ARP Scanner")]),
             ("DIAGNOSE", [("ip", "IP & DHCP"), ("monitor", "Monitor"),
-                          ("flow", "PiNT Flow"),
+                          ("flow", "PiNT Flow"), ("tap", "PiNT Tap"),
                           ("portscan", "Port Scanner"), ("snmp", "SNMP Query")]),
             ("SESSION", [("export", "Export results")]),
         ]
         for heading, entries in groups:
             ctk.CTkLabel(nav, text=heading, font=theme.font(12, "bold"),
-                         text_color=theme.FG_HINT, anchor="w").pack(fill="x", padx=12, pady=(16, 5))
+                         text_color=theme.FG_HINT, anchor="w").pack(fill="x", padx=12, pady=(11, 3))
             for key, label in entries:
                 self._nav_btn(nav, key, self._icons[key], label)
 
@@ -218,13 +220,13 @@ class PiNTApp:
             text_color=theme.FG_DIM,
             hover_color=theme.PANEL_HOVER,
             font=theme.font(13),
-            height=40,
+            height=38,
             corner_radius=8,
             border_width=0,
             cursor="hand2",
             command=lambda k=key: self._navigate(k),
         )
-        btn.pack(fill="x", padx=2, pady=2)
+        btn.pack(fill="x", padx=2, pady=1)
         self._nav_buttons[key] = btn
 
     # ── Content area ──────────────────────────────────────────────────────────
@@ -265,11 +267,13 @@ class PiNTApp:
         self._arp_tab = ArpTab(_panel("arp"), self.root, self._state)
         scan = PortScanTab(_panel("portscan"), self.root, self._state)
         snmp = SnmpTab(_panel("snmp"), self.root, self._state)
+        self._tap_tab = TapTab(_panel("tap"), self.root, self._state, self._tap_status)
         other_tools = (port.scan_btn, mdns.scan_btn, ip.scan_btn, self._arp_tab._scan_btn,
                        scan._scan_btn, snmp._query_btn)
         self._flow_tab = FlowTab(
             _panel("flow"), self.root, self._state, self._flow_status,
-            lambda: any(btn.cget("state") == "disabled" for btn in other_tools),
+            lambda: self._tap_tab.listening or any(
+                btn.cget("state") == "disabled" for btn in other_tools),
             lambda: self._navigate("export"))
         self._export_tab = ExportTab(_panel("export"), self.root, self._state)
         SettingsTab(_panel("settings"), self.root, self._state)
@@ -351,6 +355,8 @@ class PiNTApp:
         else:
             self._flow_tab.on_hide()
             self._panels["flow"].place_forget()
+        if key == "tap":
+            self._tap_tab.on_show()
         self._panels[key].tkraise()
         self._flow_status()
 
@@ -362,11 +368,16 @@ class PiNTApp:
         else:
             self._flow_indicator.pack_forget()
 
+    def _tap_status(self, listening):
+        """Listening continues on other pages, so mark it in the sidebar."""
+        self._nav_buttons["tap"].configure(text="  PiNT Tap  \u25cf" if listening else "  PiNT Tap")
+
     def _return_to_flow(self):
         self._navigate("flow")
         self._flow_tab.show_active()
 
     def _close(self):
+        self._tap_tab.shutdown()
         self._flow_tab.shutdown()
         self.root.destroy()
 
@@ -382,6 +393,7 @@ class PiNTApp:
                 self._state.adapter_generation += 1
                 self._flow_tab.on_interface_changed()
             self._monitor_tab._stop()
+            self._tap_tab.on_interface_changed()
             self._arp_tab.on_interface_changed()
 
 
@@ -395,7 +407,7 @@ def check_npcap(parent):
     if os.path.isdir(os.path.join(windows, "System32", "Npcap")):
         return True
     if mb.askyesno("Packet capture setup", parent=parent,
-                    message="Port ID, ARP and mDNS capture need Npcap. "
+                    message="Port ID, ARP, mDNS and PiNT Tap need Npcap. "
                             "PiNT Flow, TCP and SNMP tools work without it.\n\n"
                             "Open the official Npcap download page? "
                             "Restart PiNT after installing it."):
@@ -415,4 +427,5 @@ if __name__ == "__main__":
     try:
         root.mainloop()
     finally:
+        app._tap_tab.stop_workers()
         app._flow_tab.stop_workers()
