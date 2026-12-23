@@ -189,6 +189,7 @@ class RedrawTests(unittest.TestCase):
         with patch("pint.InterfacePicker", return_value=SimpleNamespace(result=None)), patch(
                 "pint.ttk.Style"), patch("gui.theme.apply_scrollbar_style"), patch(
                 "gui.scale_manager.window_size", return_value=(1000, 700)), patch(
+                "gui.scale_manager.window_position", return_value=""), patch(
                 "pint._load_icon"), patch("pint.widgets.redraw_when_shown", steps.watch), patch.object(
                 PiNTApp, "_build_sidebar", steps.sidebar), patch.object(
                 PiNTApp, "_build_content", steps.content), patch.object(PiNTApp, "_navigate"):
