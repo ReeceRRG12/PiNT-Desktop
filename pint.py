@@ -76,10 +76,9 @@ class PiNTApp:
     def __init__(self, root):
         self.root = root
         self.root.title("PiNT — Network Tools")
-        from gui.scale_manager import window_size
-        width, height = window_size(root.winfo_screenwidth(), root.winfo_screenheight(),
-                                    root._get_window_scaling())
-        self.root.geometry(f"{width}x{height}")
+        from gui.scale_manager import window_position, window_size
+        width, height = window_size(root)
+        self.root.geometry(f"{width}x{height}{window_position(root)}")
         self.root.configure(fg_color=theme.BG)
         self.root.resizable(True, True)
         self.root.minsize(min(1000, width), min(640, height))

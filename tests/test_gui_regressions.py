@@ -2,6 +2,7 @@
 
 import socket
 import csv
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +15,8 @@ from gui.export_tab import ExportTab
 from gui.monitor_tab import _find_psutil_iface
 from gui.mdns_tab import MdnsTab
 from gui.portscan_tab import PortScanTab
+from gui.scale_manager import (
+    _windows_screen, detect_scale, window_position, window_size)
 from gui.widgets import redraw_when_shown
 from pint import PiNTApp
 from session import SessionManager
@@ -192,6 +195,96 @@ class RedrawTests(unittest.TestCase):
             PiNTApp(root)
         self.assertEqual([call[0] for call in steps.mock_calls], ["watch", "sidebar", "content"])
         steps.watch.assert_called_once_with(root)
+
+
+class WindowSizeTests(unittest.TestCase):
+    """Windows display scaling must come off the screen size once, and the window must fit."""
+
+    # Scaling, edges of the space above the taskbar, what Tk reports, expected size and density.
+    # Tk's figure already has the scaling taken off.
+    WINDOWS = (
+        (1.0, (0, 0, 1366, 720), (1366, 768), (1240, 680), 0.9),
+        (1.0, (0, 0, 1920, 1032), (1920, 1080), (1240, 820), 1.0),
+        (1.25, (0, 0, 1728, 911), (1382, 777), (1240, 688), 0.9),
+        (1.25, (0, 0, 1920, 1020), (1536, 864), (1240, 776), 1.0),
+        (1.5, (0, 0, 1920, 1008), (1280, 720), (1240, 632), 0.9),
+        (1.5, (-1920, 300, 0, 1308), (1280, 720), (1240, 632), 0.9),
+        (1.75, (0, 0, 1920, 996), (1097, 617), (1081, 529), 0.9),
+        (2.0, (0, 0, 3840, 2064), (1920, 1080), (1240, 820), 1.0))
+
+    def _root(self, tk_screen, scaling):
+        root = Mock()
+        root.winfo_screenwidth.return_value, root.winfo_screenheight.return_value = tk_screen
+        # Tk does not know where Windows put the window until it is on screen.
+        root.winfo_x.return_value = root.winfo_y.return_value = 0
+        root._get_window_scaling.return_value = scaling
+        return root
+
+    def _screen(self, area, at=(26, 26)):
+        return patch("gui.scale_manager._windows_screen", return_value=area and area + at)
+
+    def test_windows_uses_the_real_space_on_scaled_displays(self):
+        for scaling, area, tk_screen, size, density in self.WINDOWS:
+            with self.subTest(scaling=scaling, area=area), self._screen(area):
+                root = self._root(tk_screen, scaling)
+                self.assertEqual(window_size(root), size)
+                self.assertEqual(detect_scale(root), density)
+
+    def test_size_does_not_depend_on_what_tk_reports_on_windows(self):
+        for tk_screen in ((1382, 777), (1728, 971), (1, 1)):
+            with self._screen((0, 0, 1728, 911)):
+                self.assertEqual(window_size(self._root(tk_screen, 1.25)), (1240, 688))
+
+    def test_window_stays_clear_of_the_taskbar_wherever_windows_would_put_it(self):
+        for scaling, area, tk_screen, (width, height), _ in self.WINDOWS:
+            for step in range(0, 400, 26):
+                at = area[0] + step, area[1] + step
+                with self.subTest(scaling=scaling, area=area, step=step), self._screen(area, at):
+                    x, y = map(int, window_position(self._root(tk_screen, scaling))[1:].split("+"))
+                    self.assertTrue(area[0] <= x <= at[0] and area[1] <= y <= at[1])
+                    # Measured at 100% scaling, the title bar and border add 39 to the height.
+                    self.assertLessEqual(x + (width + 16) * scaling, area[2] + 1)
+                    self.assertLessEqual(y + (height + 39) * scaling, area[3])
+
+    def test_windows_keeps_its_own_position_when_the_window_fits(self):
+        for at, place in (((156, 156), "+156+156"), ((182, 182), "+182+172")):
+            with self._screen((0, 0, 1920, 1032), at):
+                self.assertEqual(window_position(self._root((1920, 1080), 1.0)), place)
+
+    def test_without_an_answer_from_windows_the_figure_from_tk_is_not_scaled_again(self):
+        with self._screen(None):
+            self.assertEqual(window_size(self._root((1280, 720), 1.5)), (1216, 608))
+            self.assertEqual(window_position(self._root((1280, 720), 1.5)), "")
+
+    def test_mac_is_unchanged(self):
+        with patch.object(sys, "platform", "darwin"):
+            for tk_screen, size, density in (((1728, 1117), (1240, 820), 1.0),
+                                             ((1280, 800), (1216, 688), 0.9)):
+                root = self._root(tk_screen, 1)
+                self.assertEqual((window_size(root), detect_scale(root)), (size, density))
+                self.assertEqual(window_position(root), "")
+
+    def test_app_opens_with_that_size_and_position(self):
+        for area, geometry in (((0, 0, 1728, 911), "1240x688+158+1"), (None, "1240x665")):
+            root = self._root((1382, 777), 1.25)
+            with self.subTest(area=area), self._screen(area, (192, 192)), patch(
+                    "pint.InterfacePicker", return_value=SimpleNamespace(result=None)), patch(
+                    "pint.ttk.Style"), patch("gui.theme.apply_scrollbar_style"), patch(
+                    "pint._load_icon"), patch.object(PiNTApp, "_build_sidebar"), patch.object(
+                    PiNTApp, "_build_content"), patch.object(PiNTApp, "_navigate"):
+                PiNTApp(root)
+            root.geometry.assert_called_once_with(geometry)
+            root.minsize.assert_called_once_with(1000, 640)
+
+    @unittest.skipUnless(sys.platform == "win32", "Asks Windows about its screen")
+    def test_windows_reports_the_free_space_and_where_the_window_is(self):
+        import ctypes
+        user32 = ctypes.windll.user32
+        desktop = SimpleNamespace(wm_frame=lambda: hex(user32.GetDesktopWindow()))
+        left, top, right, bottom, x, y = _windows_screen(desktop)
+        self.assertTrue(0 < right - left <= user32.GetSystemMetrics(0))
+        self.assertTrue(0 < bottom - top <= user32.GetSystemMetrics(1))
+        self.assertEqual((x, y), (0, 0))
 
 
 class MdnsExportTests(unittest.TestCase):
