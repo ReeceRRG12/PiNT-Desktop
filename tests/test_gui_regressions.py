@@ -11,10 +11,12 @@ from unittest.mock import ANY, Mock, patch
 
 import psutil
 
+from gui import theme
 from gui.arp_tab import ArpTab
 from gui.export_tab import ExportTab
 from gui.monitor_tab import _find_psutil_iface
 from gui.mdns_tab import MdnsTab
+from gui.port_tab import PortTab
 from gui.portscan_tab import PortScanTab
 from gui.scale_manager import (
     _windows_screen, detect_scale, window_position, window_size)
@@ -291,22 +293,27 @@ class WindowSizeTests(unittest.TestCase):
 
 
 class ButtonRoomTests(unittest.TestCase):
-    """A short window or a long line of text must not hide the buttons under a results table."""
+    """A short window or a long line of text must not hide a page's buttons."""
 
     TABS = ((ArpTab, "arp_tab", {"Copy", "Export XLSX"}), (ExportTab, "export_tab", {"Export XLSX"}),
             (MdnsTab, "mdns_tab", {"Copy", "Export CSV"}), (PortScanTab, "portscan_tab", {"Copy"}),
             (SnmpTab, "snmp_tab", {"Copy"}))
 
     def _build(self, tab, module):
-        """Return the parts of a page in the order that Tk gives them room, and its table."""
+        """Return a page, its table, and its parts in the order that Tk gives them room."""
         order = []
 
         class Part:
-            def __init__(self, parent=None, text="", *args, **options):
-                self.parent, self.text = parent, text
+            def __init__(self, master=None, text="", *args, **options):
+                self.master, self.text = master, text
 
-            def pack(self, before=None, side="top", **options):
-                order.insert(order.index(before) if before else len(order), self)
+            def __getattr__(self, name):
+                setattr(self, name, Mock())
+                return vars(self)[name]
+
+            def pack(self, before=None, after=None, side="top", **options):
+                order.insert(order.index(before) if before else
+                             order.index(after) + 1 if after else len(order), self)
                 self.side = side
 
         page = Part()
@@ -315,22 +322,53 @@ class ButtonRoomTests(unittest.TestCase):
                 f"gui.{module}.tk", create=True), patch("gui.theme.font"), patch.object(
                 ArpTab, "_detect_subnet", return_value="192.0.2.0/24"):
             ctk.CTkFrame = ctk.CTkLabel = ctk.CTkEntry = ctk.CTkOptionMenu = Part
+            ctk.CTkScrollableFrame = Part
             widgets.status_label = widgets.primary_button = widgets.secondary_button = Part
             widgets.results_tree.return_value = Mock(), table
-            tab(page, Mock(), Mock())
-        return order, table
+            built = tab(page, Mock(), Mock())
+        return built, table, order
 
     def test_buttons_get_their_room_before_the_table_and_the_text_beside_them(self):
         for tab, module, names in self.TABS:
             with self.subTest(module):
-                order, table = self._build(tab, module)
+                _, table, order = self._build(tab, module)
                 below = [made for made in order if made.text in names]
                 self.assertEqual({made.text for made in below}, names)
-                (bar,) = {made.parent for made in below}
+                (bar,) = {made.master for made in below}
                 self.assertEqual(bar.side, "bottom")
                 self.assertLess(order.index(bar), order.index(table))
-                (beside,) = (made for made in order if made.parent is bar and made not in below)
+                (beside,) = (made for made in order if made.master is bar and made not in below)
                 self.assertLess(max(map(order.index, below)), order.index(beside))
+
+    def test_port_id_buttons_get_their_room_before_the_cards(self):
+        tab, _, order = self._build(PortTab, "port_tab")
+        tab._scan_generation = tab._state.adapter_generation
+        tab._session_generation = tab._state.session.generation
+        tab._update_ui({"protocol": "LLDP", "ip": "192.0.2.1"}, Mock())
+        body = tab._cards.master
+        self.assertEqual([made for made in order if made.master is body],
+                         [tab._btn_frame, tab._ql_frame, tab._cards])
+        self.assertEqual([tab._btn_frame.side, tab._ql_frame.side, tab._cards.side],
+                         ["bottom", "bottom", "top"])
+        self.assertLess(order.index(body), order.index(tab._help))
+        for part in (tab._cards, body):
+            part.bind.assert_called_with("<Configure>", tab._fit_cards, add="+")
+
+    def test_port_id_cards_scroll_only_when_there_is_too_little_room(self):
+        tab, now = PortTab.__new__(PortTab), {}
+        tab._cards = Mock()
+        tab._cards.cget.side_effect = now.get
+        tab._cards.configure.side_effect = lambda **options: now.update(options)
+        tab._cards.winfo_reqheight.return_value = 300
+        tab._cards._get_widget_scaling.return_value = 1.25
+        for room, colour in ((300, theme.BG), (299, theme.DIVIDER), (300, theme.BG)):
+            tab._cards.master.winfo_height.return_value = room
+            tab._fit_cards(None)
+            self.assertEqual(now, {"height": 240, "scrollbar_button_color": colour})
+        # Redrawing the bar is slow, so it is left alone when nothing has changed.
+        tab._cards.configure.reset_mock()
+        tab._fit_cards(None)
+        tab._cards.configure.assert_called_once_with(height=240)
 
 
 class MdnsExportTests(unittest.TestCase):

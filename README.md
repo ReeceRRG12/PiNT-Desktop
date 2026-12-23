@@ -123,7 +123,8 @@ testing and Apple distribution signing/notarisation remain outstanding.
 - Fix blank pages on Mac. Going back to a PiNT Flow page could show nothing until the
   window was resized. The custom port boxes and Flow's Export menu had the same fault.
 - Open at the right size on Windows when display scaling is above 100%.
-- Keep the Copy and Export buttons in view when the window is small or a result is long.
+- Keep Copy, Export and the Port ID buttons in view when the window is small or a result
+  is long.
 - PiNT Tap was tested with made-up packets and two short live runs on a network with no AV
   equipment. It has not yet met real Dante devices. See the
   [release notes](docs/release-notes-1.9.0.md) and [field guide](docs/tap/README.md).
@@ -330,7 +331,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
-| **[v1.9.0](docs/release-notes-1.9.0.md)** | PiNT Tap for Dante and AES67 networks: IGMP querier, PTP clock leaders, Dante devices and multicast filtering; blank pages fixed on Mac; window size fixed on Windows; Copy and Export buttons kept in view; 101 new tests |
+| **[v1.9.0](docs/release-notes-1.9.0.md)** | PiNT Tap for Dante and AES67 networks: IGMP querier, PTP clock leaders, Dante devices and multicast filtering; blank pages fixed on Mac; window size fixed on Windows; buttons kept in view in small windows; 103 new tests |
 | **[v1.8.7](docs/release-notes-1.8.7.md)** | Port ID, DHCP, CDP, SNMP, Monitor, Port Scanner, mDNS and session fixes; Mac DMG downloads; 25 new regression tests |
 | **[v1.8.6](docs/flow/README.md)** | Flow server discovery, single-screen test setup and separate upload and download results |
 | **[v1.8.5](docs/flow/README.md)** | Native PiNT Flow LAN speed test, limited diagnostics and offline simulation |
@@ -381,7 +382,7 @@ PiNT-Desktop/
 - [x] **v1.7.0** adds manual and opt-in launch checks, release notes and verified downloads
 - [x] **v1.8.0** adds iPerf3 testing under Diagnose → PiNT Flow
 - [x] **v1.8.7** fixes nine bugs in port, DHCP, SNMP and scan results, and adds Mac DMG downloads
-- [x] **v1.9.0** adds PiNT Tap for Dante and AES67 networks under Diagnose → PiNT Tap, and fixes blank pages on Mac, the window size on Windows and hidden Copy and Export buttons
+- [x] **v1.9.0** adds PiNT Tap for Dante and AES67 networks under Diagnose → PiNT Tap, and fixes blank pages on Mac, the window size on Windows and buttons hidden in small windows
 - [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation
 
 ---

@@ -36,8 +36,15 @@ class PortTab:
         self._progress = widgets.scan_progressbar(
             parent, fill="x", padx=20, pady=(0, 16))
 
-        grid = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        grid.pack(fill="x", padx=14, pady=(0, 12))
+        # In a short window the cards scroll, so that the buttons under them stay in view.
+        body = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
+        body.pack(fill="x")
+        grid = self._cards = ctk.CTkScrollableFrame(
+            body, fg_color="transparent", corner_radius=0,
+            scrollbar_button_hover_color=theme.DIVIDER)
+        grid._scrollbar.configure(width=13)  # Fits the margin beside the cards.
+        for part in (grid, grid.master):
+            part.bind("<Configure>", self._fit_cards, add="+")
         grid.columnconfigure((0, 1, 2), weight=1, uniform="col")
         self._switch_val   = self._card(grid, "CONNECTED SWITCH", 0, 0, primary=True)
         self._port_val     = self._card(grid, "SWITCH PORT",      1, 0, primary=True)
@@ -52,18 +59,20 @@ class PortTab:
         self._ip_val       = self._card(grid, "Management IP",    1, 1)
         self._vlan_val     = self._card(grid, "VLAN",             2, 1)
 
-        self._ql_frame = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
+        self._ql_frame = ctk.CTkFrame(body, fg_color="transparent", corner_radius=0)
         for label, cmd in [("SSH", self._launch_ssh), ("Telnet", self._launch_telnet),
                            ("HTTP", self._open_http), ("HTTPS", self._open_https)]:
             widgets.secondary_button(self._ql_frame, label, cmd, width=95).pack(
                 side="left", padx=4)
 
-        self._btn_frame = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        self._btn_frame.pack(fill="x", padx=20, pady=8)
+        self._btn_frame = ctk.CTkFrame(body, fg_color="transparent", corner_radius=0)
+        self._btn_frame.pack(side="bottom", fill="x", padx=20, pady=8)
         self.copy_btn = widgets.secondary_button(
             self._btn_frame, "Copy connection details", self.copy_to_clipboard,
             width=180, state="disabled")
         self.copy_btn.pack(side="left")
+        # Packed after the buttons, so the cards get the space that is left.
+        grid.pack(fill="x", padx=(14, 0), pady=(0, 12))
         self._help = ctk.CTkLabel(
             parent, text="Connect to a managed switch, choose your adapter, then identify the port.",
             text_color=theme.FG_DIM, font=theme.font(11), anchor="w", justify="left",
@@ -87,6 +96,15 @@ class PortTab:
         card.bind("<Configure>", lambda e: val.configure(
             wraplength=max(100, e.width / val._get_widget_scaling() - 36)), add="+")
         return val
+
+    def _fit_cards(self, _event):
+        """Ask for the height the cards need, and show the scroll bar only when there is less."""
+        needed = self._cards.winfo_reqheight()
+        self._cards.configure(height=needed / self._cards._get_widget_scaling())
+        colour = theme.DIVIDER if needed > self._cards.master.winfo_height() else theme.BG
+        # CustomTkinter lays out the whole window again whenever it redraws the bar.
+        if self._cards.cget("scrollbar_button_color") != colour:
+            self._cards.configure(scrollbar_button_color=colour)
 
     def _reset_cards(self, colour=None):
         for v in (self._switch_val, self._port_val, self._protocol_val,
@@ -178,7 +196,7 @@ class PortTab:
                                               observed_at=observation.utc)
 
             if self._mgmt_ip():
-                self._ql_frame.pack(before=self._btn_frame, pady=(0, 4))
+                self._ql_frame.pack(side="bottom", after=self._btn_frame, pady=(0, 4))
         else:
             self._reset_cards(theme.ERROR)
             self.status.configure(
