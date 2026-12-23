@@ -146,7 +146,8 @@ def results_tree(parent, columns):
 
     Returns (tree, frame). The caller is responsible for packing `frame`
     so the layout (padding, expand=True, etc.) stays in the tab where you
-    can see it.
+    can see it. Pack buttons under it with side="bottom" and before=frame,
+    so a short window shrinks the table instead of hiding them.
     """
     frame = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
     style = ttk.Style()

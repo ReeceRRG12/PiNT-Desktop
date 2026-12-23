@@ -1,6 +1,6 @@
 # PiNT Desktop 1.9.0
 
-This release adds **Diagnose → PiNT Tap**, which checks the multicast side of a Dante or AES67 network from one switch port. It also fixes pages that could go blank on Mac and a window that opened too small on Windows.
+This release adds **Diagnose → PiNT Tap**, which checks the multicast side of a Dante or AES67 network from one switch port. It also fixes pages that could go blank on Mac, a window that opened too small on Windows, and Copy and Export buttons that could disappear in a small window.
 
 ## PiNT Tap
 
@@ -19,6 +19,7 @@ The [field guide](https://github.com/ReeceRRG12/PiNT-Desktop/blob/v1.9.0/docs/ta
 
 - **Blank pages on Mac:** going back to a PiNT Flow page could show nothing until the window was resized. The Port Scanner's custom port boxes and Flow's Export menu could also come up empty. PiNT now redraws them each time they appear. Windows was not affected.
 - **Small window on Windows:** with display scaling above 100%, PiNT opened in a window that was too small. It could hide part of the sidebar and the Copy and Export buttons under some tables. PiNT now opens at the right size and stays clear of the taskbar.
+- **Missing Copy and Export buttons:** in a short window, the buttons under the table could be pushed out of view on the mDNS, ARP Scanner, Port Scanner, SNMP Query and Export pages. On the first four, selecting a long result could do the same. The table now gives up space instead, and long text beside the buttons is cut short. This affected Mac and Windows.
 - **Running from source on Mac:** with Tk 9, the main window opens in about 3 seconds instead of about 8 once you choose an adapter. The downloadable Mac apps use Tk 8.6 and never had that delay.
 - The sidebar entries sit slightly closer together to make room for the new page.
 
@@ -38,4 +39,4 @@ PiNT Tap has been tested offline with made-up packets, including 85 new tests, a
 
 The blank page fix was checked on an Apple Silicon Mac with the Python and Tk versions used in the downloads, for both Apple Silicon and Intel. Each page and menu was hidden and shown again, then compared with a full redraw. It has not been tried on a real Intel Mac.
 
-The window size fix was checked in Windows 11 on a virtual machine at 125% scaling, with common laptop screen sizes simulated. It has not been tried on a real PC.
+The window size and button fixes were checked in Windows 11 on a virtual machine at 125% scaling, with common laptop screen sizes simulated. They have not been tried on a real PC. The button fix was also checked on a Mac, with the Python and Tk versions used in the downloads. On both, it was tried at five window sizes, with empty pages and with made-up results.

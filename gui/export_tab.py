@@ -43,7 +43,7 @@ class ExportTab:
 
         # ── Export buttons ────────────────────────────────────────────────────
         btn_frame = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        btn_frame.pack(fill="x", padx=10, pady=(0, 10))
+        btn_frame.pack(side="bottom", before=tree_frame, fill="x", padx=10, pady=(0, 10))
 
         self._export_btn = widgets.primary_button(
             btn_frame, "Export XLSX", self._do_export,

@@ -11,12 +11,14 @@ from unittest.mock import ANY, Mock, patch
 
 import psutil
 
+from gui.arp_tab import ArpTab
 from gui.export_tab import ExportTab
 from gui.monitor_tab import _find_psutil_iface
 from gui.mdns_tab import MdnsTab
 from gui.portscan_tab import PortScanTab
 from gui.scale_manager import (
     _windows_screen, detect_scale, window_position, window_size)
+from gui.snmp_tab import SnmpTab
 from gui.widgets import redraw_when_shown
 from pint import PiNTApp
 from session import SessionManager
@@ -286,6 +288,49 @@ class WindowSizeTests(unittest.TestCase):
         self.assertTrue(0 < right - left <= user32.GetSystemMetrics(0))
         self.assertTrue(0 < bottom - top <= user32.GetSystemMetrics(1))
         self.assertEqual((x, y), (0, 0))
+
+
+class ButtonRoomTests(unittest.TestCase):
+    """A short window or a long line of text must not hide the buttons under a results table."""
+
+    TABS = ((ArpTab, "arp_tab", {"Copy", "Export XLSX"}), (ExportTab, "export_tab", {"Export XLSX"}),
+            (MdnsTab, "mdns_tab", {"Copy", "Export CSV"}), (PortScanTab, "portscan_tab", {"Copy"}),
+            (SnmpTab, "snmp_tab", {"Copy"}))
+
+    def _build(self, tab, module):
+        """Return the parts of a page in the order that Tk gives them room, and its table."""
+        order = []
+
+        class Part:
+            def __init__(self, parent=None, text="", *args, **options):
+                self.parent, self.text = parent, text
+
+            def pack(self, before=None, side="top", **options):
+                order.insert(order.index(before) if before else len(order), self)
+                self.side = side
+
+        page = Part()
+        table = Part(page)
+        with patch(f"gui.{module}.ctk") as ctk, patch(f"gui.{module}.widgets") as widgets, patch(
+                f"gui.{module}.tk", create=True), patch("gui.theme.font"), patch.object(
+                ArpTab, "_detect_subnet", return_value="192.0.2.0/24"):
+            ctk.CTkFrame = ctk.CTkLabel = ctk.CTkEntry = ctk.CTkOptionMenu = Part
+            widgets.status_label = widgets.primary_button = widgets.secondary_button = Part
+            widgets.results_tree.return_value = Mock(), table
+            tab(page, Mock(), Mock())
+        return order, table
+
+    def test_buttons_get_their_room_before_the_table_and_the_text_beside_them(self):
+        for tab, module, names in self.TABS:
+            with self.subTest(module):
+                order, table = self._build(tab, module)
+                below = [made for made in order if made.text in names]
+                self.assertEqual({made.text for made in below}, names)
+                (bar,) = {made.parent for made in below}
+                self.assertEqual(bar.side, "bottom")
+                self.assertLess(order.index(bar), order.index(table))
+                (beside,) = (made for made in order if made.parent is bar and made not in below)
+                self.assertLess(max(map(order.index, below)), order.index(beside))
 
 
 class MdnsExportTests(unittest.TestCase):

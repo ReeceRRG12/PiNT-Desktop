@@ -76,13 +76,12 @@ class ArpTab:
 
         # ── Bottom bar ────────────────────────────────────────────────────────
         bottom = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        bottom.pack(fill="x", padx=10, pady=(0, 5))
+        bottom.pack(side="bottom", before=tree_frame, fill="x", padx=10, pady=(0, 5))
 
         self._detail = ctk.CTkLabel(
             bottom, text="",
             fg_color="transparent", text_color=theme.FG_DIM,
             font=theme.font(9), anchor="w")
-        self._detail.pack(side="left", fill="x", expand=True)
 
         self._copy_btn = widgets.secondary_button(
             bottom, "Copy", self._copy, state="disabled")
@@ -91,6 +90,8 @@ class ArpTab:
         self._export_btn = widgets.secondary_button(
             bottom, "Export XLSX", self._export, width=90, state="disabled")
         self._export_btn.pack(side="right", padx=(5, 0))
+        # Packed last, so a long detail is cut short instead of pushing the buttons out.
+        self._detail.pack(side="left", fill="x", expand=True)
 
         self._tree.bind("<<TreeviewSelect>>", self._on_select)
 
