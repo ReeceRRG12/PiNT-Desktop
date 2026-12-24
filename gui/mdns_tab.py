@@ -32,9 +32,6 @@ class MdnsTab:
         top = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
         top.pack(fill="x", padx=10, pady=(0, 2))
 
-        self.status = widgets.status_label(top, "Press Scan to discover mDNS devices")
-        self.status.pack(side="left")
-
         self.scan_btn = widgets.primary_button(top, "Scan", self.start_scan)
         self.scan_btn.pack(side="right")
 
@@ -42,6 +39,8 @@ class MdnsTab:
             top, "Full View", self._toggle_view,
             width=90, font=theme.font(10))
         self.toggle_btn.pack(side="right", padx=(0, 5))
+
+        self.status = widgets.toolbar_status(top, "Press Scan to discover mDNS devices")
 
         # ── Progress bar ──────────────────────────────────────────────────────
         self._progress = widgets.scan_progressbar(
@@ -215,7 +214,8 @@ class MdnsTab:
             return
         try:
             from exporter import csv_text
-            with open(filepath, "w", newline="", encoding="utf-8") as f:
+            # Excel on Windows needs the byte-order mark to read accents and curly quotes.
+            with open(filepath, "w", newline="", encoding="utf-8-sig") as f:
                 writer = csv.writer(f)
                 writer.writerow(["Device Name", "Service Type", "IP Address", "Raw"])
                 for d in self._results:

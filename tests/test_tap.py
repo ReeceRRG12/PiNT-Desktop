@@ -15,9 +15,10 @@ from scapy.layers.l2 import Ether
 from zeroconf import DNSAddress, DNSOutgoing, DNSPointer, DNSService, DNSText
 
 from network import tap_listener, tap_packets as packets, tap_state
+from network.capture import AdapterError
 from network.flow_path import Snapshot
 from network.tap_packets import Follow, Join, Lead, Query, Reply, parse
-from network.tap_listener import Link, Listener, TapError, find_link
+from network.tap_listener import Link, Listener, find_link
 from network.tap_state import TapState
 
 MAC = "00005e005309"  # Reserved for documentation.
@@ -354,6 +355,54 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual((view.verdict.value, view.leader.value, view.leader.note),
                          ("Clock traffic has stopped", "Stopped", "Last heard 50 s ago"))
 
+    def test_a_clock_switched_off_on_purpose_does_not_hide_a_later_fault(self):
+        scene = Scene()
+        dante_clock, aes67 = (5, sync(BOX, A1)), (5, announce(BOX, A2), 0, 100)
+        view = scene.play(0, 390, QUERIER, dante_clock, aes67)
+        self.assertEqual(view.verdict.value, "Clock traffic has stopped")
+        view = scene.play(395, 1000, (125, query("10.20.0.1"), 500), dante_clock)
+        self.assertEqual((view.verdict.level, view.verdict.note), (
+            "good", "One querier and one leader. The PTPv2 clock stopped 15 min ago. "
+                    "Check a port on another switch to rule out a split network."))
+        self.assertEqual(scene.play(1005, 1300, dante_clock).verdict.value, "The querier has stopped")
+
+    def test_a_dante_clock_that_stops_is_never_replaced_by_ptpv2(self):
+        scene = Scene()
+        view = scene.play(0, 1000, QUERIER, (5, sync(BOX, A1), 0, 100), (5, announce(DESK, B2)))
+        self.assertEqual(view.verdict.value, "Clock traffic has stopped")
+        self.assertTrue(view.verdict.note.endswith("The PTPv1 leader went quiet and nothing has replaced it. Either it "
+                        "is off the network or its multicast no longer reaches this port."), view.verdict.note)
+        view = scene.play(1005, 1300, (5, announce(DESK, B2)))
+        self.assertTrue(view.verdict.note.endswith("The querier has stopped, which can cause this."), view.verdict.note)
+        # Nor by a clock on another VLAN, and a querier missing there is still mentioned.
+        view = Scene().play(0, 1000, QUERIER, (5, sync(BOX, A1), 0, 100), (5, sync(DESK, B1, vlan=20)))
+        self.assertEqual(view.verdict.value, "Clock traffic has stopped")
+        self.assertTrue(view.verdict.note.endswith("No querier has been heard on VLAN 20."), view.verdict.note)
+
+    def test_leaders_already_active_at_the_start_are_not_changes(self):
+        scene = Scene()
+        fault = [(1, sync(f"10.20.0.{n}", f"001dc10000{n}")) for n in range(21, 26)]
+        view = scene.play(0, 90, QUERIER, *((*leader, order) for order, leader in enumerate(fault)))
+        self.assertEqual(view.verdict.level, "bad")
+        self.assertEqual([line.split(" ", 4)[4] for line in view.changes], ["was leading when first heard"] * 5)
+        for end in range(101, 300, 20):
+            view = scene.play(end - 10, end, fault[0], QUERIER)
+            self.assertEqual((view.verdict.value, view.verdict.level), ("No fault found at this port", "good"), end)
+
+    def test_the_main_fault_is_found_however_many_devices_lead(self):
+        for count, words in ((17, "17"), (48, "48"), (65, "At least 64"), (200, "At least 64")):
+            scene, fault = Scene(), [(1, sync(f"10.20.0.{n}", f"001dc10000{n:02x}")) for n in range(1, count + 1)]
+            with self.subTest(count):
+                self.assertNotEqual(scene.play(0, 10, QUERIER, *fault).verdict.level, "bad")
+                self.assertEqual(scene.play(11, 11, *fault).verdict.level, "bad")
+                view = scene.play(12, 90, *fault)
+                self.assertEqual((view.verdict.value, view.verdict.level), ("Likely multicast fault", "bad"))
+                self.assertIn(f"{words} leaders are active in one clock domain, although", view.verdict.note)
+                self.assertEqual({row.level for row in view.clock_rows}, {"bad"})
+                # One device leads again, and it may be one that there was no room for.
+                view = scene.play(91, 112, fault[-1])
+                self.assertEqual((view.verdict.value, view.verdict.level), ("No fault found at this port", "good"))
+
     def test_long_announce_interval_does_not_look_like_a_failure(self):
         view = Scene().play(0, 250, QUERIER, (16, announce(BOX, A2, interval=4)))
         self.assertEqual((view.verdict.level, len(view.changes)), ("good", 1))
@@ -385,8 +434,32 @@ class QuerierTests(unittest.TestCase):
                          ("2 queriers", "10.20.0.1, 10.20.0.2", "More than one querier"))
         handover = Scene().play(0, 260, (125, query("10.20.0.2"), 0, 125), (125, query("10.20.0.1"), 130), self.clock)
         self.assertEqual((handover.querier.value, handover.verdict.level), ("10.20.0.1", "good"))
-        vlans = Scene().play(0, 260, (125, query("10.20.0.1", vlan=10)), (125, query("10.30.0.1", vlan=20)), self.clock)
+        vlans = Scene().play(0, 260, (125, query("10.20.0.1", vlan=10)), (125, query("10.30.0.1", vlan=20)),
+                             (1, sync(BOX, A1, vlan=10)), (1, sync(DESK, B1, vlan=20)))
         self.assertEqual(vlans.verdict.level, "good")
+        self.assertIn("One querier on each VLAN, and one leader in each clock domain.", vlans.verdict.note)
+
+    def test_a_querier_on_another_vlan_does_not_cover_the_clock(self):
+        voice, video = (125, query("10.30.0.1", vlan=20)), (125, query("10.40.0.1", vlan=30))
+        self.assertEqual(Scene().play(0, 129, voice, self.clock).verdict.value, "Listening")
+        for streams, where, card in (
+                ((voice, self.clock), "untagged, but queries were only heard on VLAN 20", "None on this VLAN"),
+                ((voice, video, self.clock), "untagged, but queries were only heard on other VLANs", "None on this VLAN"),
+                ((QUERIER, (1, sync(BOX, A1, vlan=10))), "on VLAN 10, but queries were only heard untagged", "None on VLAN 10")):
+            with self.subTest(where):
+                view = Scene().play(0, 130, *streams)
+                self.assertEqual((view.verdict.value, view.verdict.level), ("No querier heard", "warn"))
+                self.assertIn(f"The clock traffic is {where}. ", view.verdict.note)
+                self.assertEqual((view.querier.value, view.querier.level), (card, "warn"))
+        # The card names the clock's own querier, even if another VLAN's was heard last.
+        view = Scene().play(0, 130, QUERIER, (125, query("10.30.0.1", vlan=20), 5), self.clock)
+        self.assertEqual((view.querier.value, view.verdict.level), ("10.20.0.1", "good"))
+        # The same goes for the advice about two leaders and about joins.
+        view = Scene().play(0, 280, voice, self.clock, (1, sync(DESK, B1)), (600, member("10.20.0.60")))
+        self.assertIn("and no querier has been heard on the untagged VLAN. Check", view.verdict.note)
+        self.assertIn("does not prove that filtering has started", view.filtering.note)
+        view = Scene().play(0, 130, voice, self.clock, (125, member("10.30.0.60", vlan=20)))
+        self.assertNotIn("This may be normal here", view.verdict.note)
 
     def test_querier_that_stops_is_flagged(self):
         view = Scene().play(0, 400, (125, query("10.20.0.1"), 0, 125), self.clock)
@@ -487,10 +560,59 @@ class DeviceTests(unittest.TestCase):
                                             "Check IGMP snooping and the querier on this VLAN.")
         self.assertIn("No querier has been heard yet.", Scene().play(0, 31, *NAMES).verdict.note)
 
+    def test_a_clock_of_another_kind_or_vlan_does_not_count_for_dante(self):
+        aes67, elsewhere = (1, announce("10.20.0.50", C2)), (1, sync("10.30.0.21", A1, vlan=20))
+        view = Scene().play(0, 31, QUERIER, aes67, *NAMES)
+        self.assertEqual((view.verdict.value, view.verdict.level), ("No PTPv1 clock heard", "warn"))
+        self.assertIn("unless Dante Domain Manager has turned it off", view.verdict.note)
+        view = Scene().play(0, 31, QUERIER, elsewhere, *NAMES)
+        self.assertEqual((view.verdict.value, view.verdict.level), ("No clock heard", "warn"))
+        self.assertIn("the only clock heard is on another VLAN", view.verdict.note)
+        # A gateway can relay names from another network, where the clock would not reach this port. But this
+        # computer may only have the wrong address, so that is neither a fault nor a healthy result.
+        for clock in (aes67, elsewhere):
+            view = Scene(IPv4Network("192.0.2.0/24")).play(0, 31, QUERIER, (125, query("10.30.0.1", vlan=20)), clock, *NAMES)
+            self.assertEqual((view.verdict.value, view.verdict.level), ("Dante clock not confirmed", ""))
+            self.assertIn("3 Dante devices answered, but no PTPv1 clock was heard with them. ", view.verdict.note)
+        view = Scene(IPv4Network("192.0.2.0/24")).play(0, 31, QUERIER, (1, sync("192.0.2.21", A1)), *NAMES)
+        self.assertEqual(view.verdict.value, "No fault found at this port")
+        scene = Scene()
+        scene.state.joined = False
+        self.assertEqual(scene.play(0, 31, QUERIER, elsewhere, *NAMES).verdict.value, "The clock could not be checked")
+
+    def test_a_clock_on_one_vlan_does_not_vouch_for_another(self):
+        healthy = QUERIER, (1, sync(BOX, A1)), *NAMES
+        lone = 600, dante("Lobby-Amp", "10.30.0.23", C2, vlan=20)
+        for network in (None, IPv4Network("10.20.0.0/24")):
+            view = Scene(network).play(0, 140, *healthy, (125, query("10.30.0.1", vlan=20)), lone)
+            self.assertEqual((view.verdict.value, view.verdict.level), ("Dante clock not confirmed", ""))
+            self.assertIn("1 Dante device answered on VLAN 20, but no PTPv1 clock was heard with it. ", view.verdict.note)
+        # A VLAN with nearby Dante devices needs a querier too.
+        self.assertEqual(Scene(None).play(0, 129, *healthy, lone).verdict.value, "Listening")
+        view = Scene(None).play(0, 130, *healthy, lone)
+        self.assertEqual((view.verdict.value, view.querier.value), ("No querier heard", "None on VLAN 20"))
+        self.assertIn("Dante devices are on VLAN 20, but queries were only heard untagged. ", view.verdict.note)
+
+    def test_the_querier_card_agrees_with_the_result(self):
+        """A querier on another VLAN must not look like the one that the Dante devices need."""
+        voice = 125, query("10.30.0.1", vlan=20)
+        for clock in ((), ((1, sync("10.30.0.21", A1, vlan=20)),)):
+            view = Scene().play(0, 130, voice, *clock, *NAMES)
+            self.assertIn("No querier has been heard on the untagged VLAN.", view.verdict.note)
+            self.assertEqual((view.querier.value, view.querier.level), ("None on this VLAN", "warn"))
+
+    def test_a_querier_that_stops_is_named_even_without_a_clock(self):
+        view = Scene().play(0, 300, (125, query("10.20.0.1"), 0, 0), *NAMES)
+        self.assertEqual(view.verdict.note, "3 Dante devices answered, but no clock traffic has reached this port. The "
+                                            "querier has stopped. Check IGMP snooping and the querier on this VLAN.")
+
     def test_relayed_names_and_failed_joins_are_not_called_faults(self):
         view = Scene(IPv4Network("192.0.2.0/24")).play(0, 60, QUERIER, *NAMES)
         self.assertEqual((view.verdict.value, view.verdict.level), ("No clock heard", ""))
         self.assertIn("another subnet", view.verdict.note)
+        self.assertNotIn("querier", view.verdict.note)
+        view = Scene(IPv4Network("192.0.2.0/24")).play(0, 130, *NAMES)
+        self.assertTrue(view.verdict.note.endswith(" No querier has been heard."), view.verdict.note)
         scene = Scene()
         scene.state.joined = False
         self.assertEqual(scene.play(0, 60, QUERIER, *NAMES).verdict.value, "The clock could not be checked")
@@ -574,7 +696,7 @@ class DeviceTests(unittest.TestCase):
         view = state.view(6)
         self.assertEqual((len(state._domains), len(state._queriers), len(state._devices), len(state._joins)),
                          (32, 64, 1024, 1024))
-        self.assertLessEqual(max(len(d.leaders) for d in state._domains.values()), 16)
+        self.assertLessEqual(max(len(d.leaders) for d in state._domains.values()), 64)
         self.assertLessEqual(len(view.changes), 50)
 
     def test_damaged_names_never_raise(self):
@@ -787,27 +909,27 @@ class AdapterTests(unittest.TestCase):
         for snap in (Snapshot(), Snapshot("en7", ("192.0.2.9",), False, mac=MAC),
                      Snapshot("en7", (), True, mac=MAC), Snapshot("utun3", ("192.0.2.9",), True)):
             with self.subTest(snap=snap.name), patch.object(tap_listener, "snapshot", return_value=snap), \
-                    self.assertRaises(TapError):
+                    self.assertRaises(AdapterError):
                 find_link("en7")
 
     def open(self, selected, layer):
         sock = Mock(guessed_cls=type(layer, (), {}))
         chosen = Mock(network_name="en7")
         chosen.l2socket.return_value = Mock(return_value=sock)
-        with patch("scapy.interfaces.resolve_iface", return_value=chosen) as resolve, patch(
-                "scapy.all.conf", SimpleNamespace(iface="auto")), patch.object(
-                tap_listener, "find_link", return_value=ListenerTests.link) as find:
+        with patch.object(tap_listener.adapters, "find", return_value=chosen) as find, patch.object(
+                tap_listener, "find_link", return_value=ListenerTests.link) as link:
             try:
-                return Listener(selected)._open()[1], sock, resolve.call_args.args, chosen.l2socket(), find.call_args.args
-            except TapError as exc:
-                return exc, sock, resolve.call_args.args, chosen.l2socket(), find.call_args.args
+                opened = Listener(selected)._open()[1]
+            except AdapterError as exc:
+                opened = exc
+        return opened, sock, find.call_args.args, chosen.l2socket(), link.call_args.args
 
     def test_opens_only_the_selected_adapter_with_the_narrow_filter(self):
         opened, sock, resolved, factory, linked = self.open("en7", "Ether")
         self.assertIs(opened, sock)
         self.assertEqual((resolved, linked), (("en7",), ("en7",)))
         self.assertEqual(factory.call_args.kwargs["filter"], packets.FILTER)
-        self.assertEqual(self.open(None, "Ether")[2], ("auto",))
+        self.assertEqual(self.open(None, "Ether")[2], (None,))
 
     def test_scapy_still_offers_what_the_listener_uses(self):
         """Read the signatures only. This opens no adapter."""

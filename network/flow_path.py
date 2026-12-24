@@ -13,6 +13,7 @@ import uuid
 import psutil
 
 from network import flow_engine as engine
+from network.platform_info import link_state
 
 
 def _unicast(ip):
@@ -256,9 +257,7 @@ def snapshot(iface, *, native=False):
     try:
         stat = psutil.net_if_stats().get(name)
         if stat is not None:
-            up = stat.isup
-            speed = stat.speed if stat.speed and stat.speed > 0 else None
-            duplex = {psutil.NIC_DUPLEX_FULL: 'Full', psutil.NIC_DUPLEX_HALF: 'Half'}.get(stat.duplex)
+            up, speed, duplex = link_state(name, stat)
     except (psutil.Error, OSError, ValueError):
         pass
     addresses = () if up is False else tuple(

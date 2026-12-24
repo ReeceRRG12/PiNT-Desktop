@@ -1,5 +1,6 @@
 from scapy.all import sniff
 
+from network import adapters
 from network.capture import capture_error_message
 from network.lldp_parser import parse_lldp
 from network.cdp_parser import parse_cdp
@@ -31,15 +32,11 @@ def scan(callback, timeout=30, iface=None, error_callback=None):
         if device and _identifies_switch(device):
             result.update(device)
 
-    kwargs = dict(
-        filter="ether proto 0x88cc or ether dst 01:00:0c:cc:cc:cc",
-        prn=handle, stop_filter=lambda pkt: bool(result), store=False,
-        timeout=timeout,
-    )
-    if iface:
-        kwargs["iface"] = iface
     try:
-        sniff(**kwargs)
+        sniff(iface=adapters.find(iface),
+              filter="ether proto 0x88cc or ether dst 01:00:0c:cc:cc:cc",
+              prn=handle, stop_filter=lambda pkt: bool(result), store=False,
+              timeout=timeout)
     except Exception as exc:
         if error_callback:
             error_callback(capture_error_message(exc))

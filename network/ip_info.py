@@ -2,9 +2,12 @@ import socket
 import secrets
 from scapy.all import (
     sniff, sendp, Ether, IP, UDP, BOOTP, DHCP,
-    conf, get_if_list, get_if_hwaddr, get_if_addr
+    get_if_hwaddr, get_if_addr
 )
 from scapy.layers.dhcp import DHCPRevOptions
+
+from network import adapters
+from network.capture import AdapterError, capture_error_message
 
 # ── DHCP Option definitions ───────────────────────────────────────────────────
 
@@ -43,28 +46,13 @@ def get_ip_config(iface=None):
     """Read IP/DHCP metadata for exactly the adapter used by the scanners."""
     from network.platform_info import get_platform_ip_config
 
-    selected = iface if iface is not None else conf.iface
-    obj = selected if hasattr(selected, "network_name") else conf.ifaces.get(selected)
-    name = getattr(obj, "network_name", None) or str(selected or "")
-    result = get_platform_ip_config(name, getattr(obj, "ip", None),
-                                    getattr(obj, "mac", None))
-    result["interface"] = name
+    adapter = adapters.find(iface)
+    result = get_platform_ip_config(adapter.network_name, adapter.ip, adapter.mac)
+    result["interface"] = adapter.network_name
     return result
 
 
 # ── DHCP option sniffer ───────────────────────────────────────────────────────
-
-def _find_active_iface():
-    """Return the Scapy interface name that has a non-loopback IPv4 address."""
-    for iface in get_if_list():
-        try:
-            addr = get_if_addr(iface)
-            if addr and not addr.startswith("127.") and addr != "0.0.0.0":
-                return iface
-        except Exception:
-            continue
-    return conf.iface
-
 
 def get_dhcp_options(timeout=10, iface=None):
     """
@@ -76,12 +64,12 @@ def get_dhcp_options(timeout=10, iface=None):
     options = []
 
     try:
-        iface = iface or _find_active_iface()
+        iface = iface or adapters.find(None)
         my_ip  = get_if_addr(iface)
         my_mac = get_if_hwaddr(iface)
 
         if not my_ip or my_ip == "0.0.0.0":
-            return options
+            raise AdapterError("the adapter has no IPv4 address")
 
         # Build a DHCP INFORM — tells the server we already have an IP,
         # please just send us the options
@@ -153,7 +141,7 @@ def get_dhcp_options(timeout=10, iface=None):
         options.sort(key=lambda x: x[0])
 
     except Exception as e:
-        options.append((0, "Error", str(e), "unknown"))
+        options.append((0, "Error", capture_error_message(e), "unknown"))
 
     return options
 

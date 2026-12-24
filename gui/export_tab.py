@@ -26,12 +26,11 @@ class ExportTab:
         header = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
         header.pack(fill="x", padx=10, pady=(0, 5))
 
-        self._status = widgets.status_label(header, "No data in session yet")
-        self._status.pack(side="left")
-
         widgets.secondary_button(
             header, "Clear Session", self._clear_session,
             width=110, text_color=theme.ERROR).pack(side="right")
+
+        self._status = widgets.toolbar_status(header, "No data in session yet")
 
         # ── Session tree ──────────────────────────────────────────────────────
         self._tree, tree_frame = widgets.results_tree(parent, [

@@ -229,6 +229,7 @@ class AppWiringTests(unittest.TestCase):
         app = PiNTApp.__new__(PiNTApp)
         app.root, app._page_title, app._flow_tab, app._tap_tab = Mock(), Mock(), Mock(), Mock()
         app._nav_buttons, app._flow_status = {}, Mock()
+        app._iface_label, app._state = Mock(), SimpleNamespace(selected_iface=None)
         app._panels = {key: Mock() for key in ("port", "flow", "tap")}
         app._navigate("port")
         app._tap_tab.on_show.assert_not_called()

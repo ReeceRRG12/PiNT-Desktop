@@ -297,8 +297,8 @@ def _shutdown(process, close_job):
                 process.send_signal(signal.CTRL_BREAK_EVENT)
             else:
                 os.killpg(process.pid, signal.SIGINT)
-        except OSError:
-            pass  # Windowed Windows builds may have no console for CTRL_BREAK.
+        except (OSError, SystemError):
+            pass  # Windowed builds have no console for CTRL_BREAK. Python 3.11 makes that a SystemError.
         try:
             process.wait(timeout=0.4)
         except subprocess.TimeoutExpired:

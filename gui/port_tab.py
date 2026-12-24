@@ -28,11 +28,10 @@ class PortTab:
 
         toolbar = ctk.CTkFrame(parent, fg_color="transparent")
         toolbar.pack(fill="x", padx=20, pady=(6, 16))
-        self.status = widgets.status_label(toolbar, "Ready to identify your connection")
-        self.status.pack(side="left", fill="x", expand=True)
         self.scan_btn = widgets.primary_button(
             toolbar, "Identify port", self.start_scan, width=130)
-        self.scan_btn.pack(side="right", padx=(12, 0))
+        self.scan_btn.pack(side="right")
+        self.status = widgets.toolbar_status(toolbar, "Ready to identify your connection")
         self._progress = widgets.scan_progressbar(
             parent, fill="x", padx=20, pady=(0, 16))
 

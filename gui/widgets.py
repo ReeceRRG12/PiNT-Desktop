@@ -68,6 +68,20 @@ def status_label(parent, text):
                         font=theme.font(12))
 
 
+def toolbar_status(toolbar, text):
+    """
+    Status text beside a page's buttons. Call it after packing them, so that a long
+    message wraps in the room they leave instead of pushing them off the window.
+    """
+    label = status_label(toolbar, text)
+    label.configure(anchor="w", justify="left")
+    label.pack(side="left", fill="x", expand=True, padx=(0, 12))
+    # Bind the frame itself: CTkLabel.bind() also reports the size of the text inside it.
+    tk.Frame.bind(label, "<Configure>", lambda event: label.configure(
+        wraplength=max(100, event.width / label._get_widget_scaling() - 4)), add="+")
+    return label
+
+
 def primary_button(parent, text, command, **overrides):
     """
     Cyan accent button — the main Scan/Query action in each tab.

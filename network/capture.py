@@ -3,7 +3,13 @@
 import sys
 
 
+class AdapterError(Exception):
+    """A problem with the adapter that can be shown as it is."""
+
+
 def capture_error_message(error):
+    if isinstance(error, AdapterError):
+        return str(error)
     detail = str(error).strip() or type(error).__name__
     lower = detail.lower()
     permission_error = isinstance(error, PermissionError) or any(

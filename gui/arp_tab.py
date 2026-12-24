@@ -7,6 +7,7 @@ from tkinter import filedialog
 
 import customtkinter as ctk
 from gui import theme, widgets
+from network import arp_scanner
 
 
 class ArpTab:
@@ -28,12 +29,10 @@ class ArpTab:
         top = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
         top.pack(fill="x", padx=10, pady=(0, 2))
 
-        self._status = widgets.status_label(
-            top, "Press Scan to discover devices on the subnet")
-        self._status.pack(side="left")
-
         self._scan_btn = widgets.primary_button(top, "Scan", self._start_scan)
         self._scan_btn.pack(side="right")
+
+        self._status = widgets.toolbar_status(top, "Press Scan to discover devices on the subnet")
 
         # ── Subnet field ──────────────────────────────────────────────────────
         opts = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
@@ -43,8 +42,9 @@ class ArpTab:
                      fg_color="transparent", text_color=theme.FG_DIM,
                      font=theme.font(10)).pack(side="left")
 
-        self._detected_subnet = self._detect_subnet()
-        self._subnet_var = tk.StringVar(value=self._detected_subnet)
+        # Filled in each time the page is shown, because the adapter's address can change.
+        self._detected_subnet = ""
+        self._subnet_var = tk.StringVar()
         ctk.CTkEntry(opts,
                      textvariable=self._subnet_var,
                      fg_color=theme.PANEL, text_color=theme.FG,
@@ -98,12 +98,7 @@ class ArpTab:
     # ── Helpers ───────────────────────────────────────────────────────────────
 
     def _detect_subnet(self):
-        try:
-            from network.arp_scanner import get_subnet_for_iface
-            subnet = get_subnet_for_iface(self._state.selected_iface)
-            return subnet or ""
-        except Exception:
-            return ""
+        return arp_scanner.get_subnet_for_iface(self._state.selected_iface) or ""
 
     # ── Scan ──────────────────────────────────────────────────────────────────
 
@@ -113,7 +108,11 @@ class ArpTab:
         if self._subnet_var.get().strip() in ("", previous):
             self._subnet_var.set(self._detected_subnet)
 
+    on_show = on_interface_changed
+
     def _start_scan(self):
+        # The cable may have moved to another VLAN while this page was open.
+        self.on_interface_changed()
         network = self._subnet_var.get().strip()
         if not network:
             self._status.configure(
@@ -135,11 +134,14 @@ class ArpTab:
         self._scan_btn.configure(state="disabled")
         self._copy_btn.configure(state="disabled")
         self._export_btn.configure(state="disabled")
+        seconds = ipaddress.IPv4Network(network).num_addresses // arp_scanner.RATE + timeout
+        wait = f" This takes at least {seconds} seconds." if seconds > 10 else ""
         self._status.configure(
-            text=f"Scanning {network}...", text_color=theme.WARNING)
+            text=f"Scanning {network}...{wait}", text_color=theme.WARNING)
         for row in self._tree.get_children():
             self._tree.delete(row)
         self._results = []
+        self._scanned = network
         self._detail.configure(text="")
         self._progress.start(10)
 
@@ -150,11 +152,12 @@ class ArpTab:
             daemon=True).start()
 
     def _run_scan(self, network, timeout, iface):
+        warnings = []
         try:
-            from network.arp_scanner import scan_arp
-            scan_arp(network, iface=iface, timeout=timeout,
-                     callback=lambda r: self._root.after(0, self._update_ui, r),
-                     error_callback=lambda e: self._root.after(0, self._scan_error, e))
+            arp_scanner.scan_arp(
+                network, iface=iface, timeout=timeout, warning_callback=warnings.append,
+                callback=lambda r: self._root.after(0, self._update_ui, r, "".join(warnings)),
+                error_callback=lambda e: self._root.after(0, self._scan_error, e))
         except Exception as exc:
             self._root.after(0, self._scan_error, str(exc))
 
@@ -164,7 +167,7 @@ class ArpTab:
         self._detail.configure(text=message)
         self._scan_btn.configure(state="normal")
 
-    def _update_ui(self, results):
+    def _update_ui(self, results, warning=""):
         self._progress.stop()
         self._results = results
         for d in results:
@@ -174,6 +177,11 @@ class ArpTab:
         self._status.configure(
             text=f"✅ Found {count} device{'s' if count != 1 else ''}",
             text_color=theme.SUCCESS if count > 0 else theme.ERROR)
+        if warning:
+            self._status.configure(
+                text=f"Found {count} device{'s' if count != 1 else ''}. Search incomplete.",
+                text_color=theme.WARNING)
+            self._detail.configure(text=warning)
         self._scan_btn.configure(state="normal")
         if results:
             self._copy_btn.configure(state="normal")
@@ -204,8 +212,7 @@ class ArpTab:
 
         # Derive a filename-safe "<site>" hint from the subnet so the user
         # gets a meaningful default they can rename in the save dialog.
-        subnet = self._subnet_var.get().strip()
-        site = "".join(c if c.isalnum() else "_" for c in subnet).strip("_") or "scan"
+        site = "".join(c if c.isalnum() else "_" for c in self._scanned)
         date = datetime.now().strftime("%Y%m%d")
         default_name = f"arp_export_{site}_{date}.xlsx"
 

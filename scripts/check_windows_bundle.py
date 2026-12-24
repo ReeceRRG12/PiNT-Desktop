@@ -4,6 +4,7 @@ import ctypes
 from ctypes import wintypes
 import os
 from pathlib import Path
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import time
@@ -11,6 +12,9 @@ import time
 import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
+# Windows libraries that PiNT and its launcher need. Copies go beside them, like stray files in Downloads.
+FOR_PINT = {"iphlpapi.dll", "netapi32.dll", "userenv.dll"}
+FOR_LAUNCHER = {"vcruntime140.dll", "vcruntime140_1.dll"}
 
 
 def startup_window(pid):
@@ -34,12 +38,21 @@ def startup_window(pid):
     return next(iter(found), "")
 
 
+def check_libraries(process, names, directory):
+    used = [path for row in process.memory_maps() if (path := Path(row.path)).name.lower() in names]
+    if {path.name.lower() for path in used} != names or any(path.parent.samefile(directory) for path in used):
+        raise RuntimeError(f"PiNT must use Windows' own libraries, not files beside it: {used}")
+
+
 def check(directory):
     # No build tools on PATH and no pre-existing PyInstaller extraction directory.
     windows = Path(os.environ["SystemRoot"])
     env = dict(os.environ, TMP=str(directory), TEMP=str(directory),
                PATH=os.pathsep.join(map(str, (windows / "System32", windows))))
-    launcher = subprocess.Popen([ROOT / "dist/pint.exe"], cwd=directory, env=env)
+    program = shutil.copy2(ROOT / "dist/pint.exe", directory)
+    for name in FOR_PINT | FOR_LAUNCHER:
+        shutil.copy2(windows / "System32" / name, directory)
+    launcher = subprocess.Popen([program], cwd=directory, env=env)
     parent = psutil.Process(launcher.pid)
     try:
         deadline = time.monotonic() + 40
@@ -51,6 +64,10 @@ def check(directory):
             time.sleep(0.25)
         else:
             raise RuntimeError(f"PiNT did not reach startup (exit code {launcher.poll()})")
+
+        check_libraries(children[0], FOR_PINT, directory)
+        check_libraries(parent, FOR_LAUNCHER, directory)
+        print("Used Windows' own libraries, not the copies beside PiNT.")
 
         engine, = directory.glob("_MEI*/engine")
         for name in ("iperf3.exe", "cygwin1.dll", "IPERF3-LICENSE.txt"):
@@ -72,5 +89,6 @@ def check(directory):
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory() as tmp:
+    # Windows can hold on to pint.exe for a moment after it closes. That is no reason to fail the build.
+    with TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         check(Path(tmp))

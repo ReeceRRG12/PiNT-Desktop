@@ -25,11 +25,10 @@ class SnmpTab:
         top = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
         top.pack(fill="x", padx=10, pady=(0, 2))
 
-        self._status = widgets.status_label(top, "Enter host details and press Query")
-        self._status.pack(side="left")
-
         self._query_btn = widgets.primary_button(top, "Query", self._start_query)
         self._query_btn.pack(side="right")
+
+        self._status = widgets.toolbar_status(top, "Enter host details and press Query")
 
         # ── Connection row ────────────────────────────────────────────────────
         row1 = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
@@ -155,7 +154,10 @@ class SnmpTab:
     # ── OID preset ────────────────────────────────────────────────────────────
 
     def _on_oid_preset(self, label):
-        self._oid_var.set(COMMON_OIDS.get(label, ""))
+        oid = COMMON_OIDS[label]
+        self._oid_var.set(oid)
+        # The OID of a single value ends in .0. The others are tables, which GET cannot read.
+        self._op_var.set("GET" if oid.endswith(".0") else "WALK")
 
     # ── Query ─────────────────────────────────────────────────────────────────
 
@@ -194,14 +196,14 @@ class SnmpTab:
 
         threading.Thread(
             target=self._run_query,
-            args=(host, community, oid, port, version, op),
+            args=(host, community, oid, port, version, op, self._state.selected_iface),
             daemon=True).start()
 
-    def _run_query(self, host, community, oid, port, version, op):
+    def _run_query(self, host, community, oid, port, version, op, iface=None):
         from network.snmp_query import snmp_get, snmp_walk
 
         if op == "GET":
-            value, err = snmp_get(host, community, oid, port=port, version=version)
+            value, err = snmp_get(host, community, oid, port=port, version=version, iface=iface)
             if err:
                 self._root.after(0, self._finish_error, err)
             else:
@@ -217,7 +219,7 @@ class SnmpTab:
                     rows.append((o, v))
 
             snmp_walk(host, community, oid, port=port, version=version,
-                      row_callback=_row)
+                      row_callback=_row, iface=iface)
 
             if errors and not rows:
                 self._root.after(0, self._finish_error, errors[0])

@@ -25,11 +25,10 @@ class IpTab:
         top = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
         top.pack(fill="x", padx=10, pady=(0, 5))
 
-        self.status = widgets.status_label(top, "Press Scan to load IP & DHCP information")
-        self.status.pack(side="left")
-
         self.scan_btn = widgets.primary_button(top, "Scan", self.start_scan)
         self.scan_btn.pack(side="right")
+
+        self.status = widgets.toolbar_status(top, "Press Scan to load IP & DHCP information")
 
         # ── Scrollable content area ───────────────────────────────────────────
         self._inner = ctk.CTkScrollableFrame(parent, fg_color=theme.BG)

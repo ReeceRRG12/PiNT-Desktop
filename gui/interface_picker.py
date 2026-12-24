@@ -4,17 +4,22 @@ import sys
 
 import customtkinter as ctk
 from gui import theme
+from network import adapters
+from network.flow_path import snapshot
 
 
-def _enumerate_interfaces():
+def _enumerate_interfaces(refresh=False):
     """
     Return a list of dicts describing usable network interfaces,
     using scapy's conf.ifaces. Layer-2 discovery also works without an IPv4 lease.
+    Scapy reads them when it is loaded. Pass refresh=True to read them again.
     """
     interfaces = []
     try:
         from scapy.all import conf
         import psutil
+        if refresh:
+            adapters.refresh()
         stats = psutil.net_if_stats()
         details = {}
         if sys.platform == 'darwin':
@@ -83,16 +88,20 @@ def get_iface_display(iface_name):
     if not iface_name:
         return "Auto-detect"
     try:
-        from scapy.all import conf
-        iface = conf.ifaces.get(iface_name)
-        if iface:
-            desc = getattr(iface, 'description', '') or iface_name
-            if sys.platform == 'darwin':
-                from network.platform_info import macos_interface_details
-                desc = macos_interface_details().get(iface_name, {}).get('description', desc)
-            ip   = getattr(iface, 'ip', '') or ''
-            label = desc[:32] + ('…' if len(desc) > 32 else '')
-            return f"{label}  ({ip})" if ip else label
+        name = snapshot(iface_name).name
+        if not name:
+            return "Adapter not connected"
+        if sys.platform == 'darwin':
+            from network.platform_info import macos_interface_details
+            desc = macos_interface_details().get(name, {}).get('description')
+        else:
+            from scapy.all import conf
+            desc = getattr(conf.ifaces.get(iface_name), 'description', '')
+        desc = desc or name
+        # Scapy's own address can be old. It is only read again before a scan.
+        ip = next((own.ip for own in adapters.networks(name)), None)
+        label = desc[:32] + ('…' if len(desc) > 32 else '')
+        return f"{label}  ({ip})" if ip else label
     except Exception:
         pass
     return iface_name
@@ -112,7 +121,8 @@ class InterfacePicker:
     def __init__(self, parent, force=False):
         self.cancelled = False
         self.result = None
-        self._interfaces = _enumerate_interfaces()
+        # At launch Scapy has only just been loaded, so its list is current.
+        self._interfaces = _enumerate_interfaces(refresh=force)
 
         if not self._interfaces:
             # No choice was made. Keep an existing selection on Change.

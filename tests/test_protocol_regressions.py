@@ -9,6 +9,11 @@ from network import scanner, snmp_query
 from network.lldp_parser import parse_lldp
 
 
+def setUpModule():
+    # Scans look up their adapter first. Accept any name, so that no test reads this computer's.
+    unittest.enterModuleContext(patch("network.adapters.find", side_effect=lambda iface: iface))
+
+
 def response(oid, request_id=1):
     varbind = snmp_query._ber_tlv(
         0x30, snmp_query._ber_oid(oid) + snmp_query._ber_str("value"))

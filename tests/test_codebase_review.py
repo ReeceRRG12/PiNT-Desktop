@@ -27,6 +27,11 @@ from session import SessionManager
 MAC = bytes.fromhex("020000000001")
 
 
+def setUpModule():
+    # Scans look up their adapter first. Accept any name, so that no test reads this computer's.
+    unittest.enterModuleContext(patch("network.adapters.find", side_effect=lambda iface: iface))
+
+
 def lldp(*tlvs):
     body = b"".join(struct.pack("!H", kind << 9 | len(value)) + value for kind, value in tlvs)
     return bytes.fromhex("0180c200000e02000000000188cc") + body + b"\x00\x00"

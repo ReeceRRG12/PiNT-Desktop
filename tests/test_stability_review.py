@@ -7,16 +7,22 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
+from gui import theme
 from gui.arp_tab import ArpTab
 from gui.mdns_tab import MdnsTab
 from gui.snmp_tab import SnmpTab
 from network import mdns_scanner, port_scanner, snmp_query
 
 
+def setUpModule():
+    # Scans look up their adapter first. Accept any name, so that no test reads this computer's.
+    unittest.enterModuleContext(patch("network.adapters.find", side_effect=lambda iface: iface))
+
+
 def snmp_response(request_id=1, version=1, community="public", pdu_tag=0xA2,
-                  oid="1.3.6.1.2.1.1.1.0", error=0):
+                  oid="1.3.6.1.2.1.1.1.0", error=0, value=snmp_query._ber_str("value")):
     tlv = snmp_query._ber_tlv
-    vb = tlv(0x30, snmp_query._ber_oid(oid) + snmp_query._ber_str("value"))
+    vb = tlv(0x30, snmp_query._ber_oid(oid) + value)
     pdu = tlv(pdu_tag, snmp_query._ber_int(request_id) + snmp_query._ber_int(error) +
               snmp_query._ber_int(0) + tlv(0x30, vb))
     return tlv(0x30, snmp_query._ber_int(version) + snmp_query._ber_str(community) + pdu)
@@ -43,6 +49,34 @@ class SnmpStabilityTests(unittest.TestCase):
         for packet in (snmp_response(pdu_tag=0xA0), snmp_response() + b"\x00"):
             with self.subTest(packet=packet), self.assertRaises(ValueError):
                 snmp_query._parse_response(packet)
+
+    def test_table_presets_walk_and_the_others_get(self):
+        tab = SnmpTab.__new__(SnmpTab)
+        tab._oid_var, tab._op_var = Mock(), Mock()
+        tables = {"Interface Table", "ARP Table", "Routing Table", "LLDP Remote Table"}
+        self.assertLess(tables, set(snmp_query.COMMON_OIDS))
+        for label, oid in snmp_query.COMMON_OIDS.items():
+            with self.subTest(label):
+                tab._on_oid_preset(label)
+                tab._oid_var.set.assert_called_with(oid)
+                tab._op_var.set.assert_called_with("WALK" if label in tables else "GET")
+
+    def test_missing_value_is_an_error_and_not_a_result(self):
+        for tag in (0x80, 0x81, 0x82):
+            sock = Mock()
+            sock.recvfrom.return_value = (snmp_response(value=bytes([tag, 0])), ("192.0.2.1", 161))
+            tab = SnmpTab.__new__(SnmpTab)
+            for name in ("_root", "_status", "_progress", "_query_btn", "_copy_btn", "_tree"):
+                setattr(tab, name, Mock())
+            tab._root.after.side_effect = lambda delay, callback, *args: callback(*args)
+            with self.subTest(tag), patch.object(snmp_query.socket, "socket", return_value=sock), patch.object(
+                    snmp_query.secrets, "randbits", return_value=1):
+                tab._run_query("192.0.2.1", "public", "1.3.6.1.2.1.1.1.0", 161, 1, "GET")
+            tab._status.configure.assert_called_once_with(
+                text="Error: The device returned no value for this OID. Use WALK to read a table.",
+                text_color=theme.ERROR)
+            tab._tree.insert.assert_not_called()
+            tab._copy_btn.configure.assert_not_called()
 
     def test_get_rejects_a_different_oid(self):
         sock = Mock()

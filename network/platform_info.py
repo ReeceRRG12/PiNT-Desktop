@@ -7,11 +7,17 @@ import ctypes
 from datetime import datetime, timezone
 import ipaddress
 import json
+import ntpath
+import os
 import plistlib
 import re
 import socket
 import subprocess
 import sys
+import threading
+from time import monotonic
+
+import psutil
 
 
 def empty_config():
@@ -57,8 +63,121 @@ ConvertTo-Json -Depth 4 -Compress
 """
 
 
+WINDOWS_LINK_QUERY = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
+Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetAdapter |
+Select-Object Name, InterfaceType, Speed, FullDuplex, MediaDuplexState |
+ConvertTo-Json -Compress
+"""
+
+
+def _powershell(query):
+    """Run one of the fixed queries above and return its JSON.
+
+    The full path matters. Given only a name, Windows would first run a copy left beside PiNT.
+    """
+    program = ntpath.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32",
+                          "WindowsPowerShell", "v1.0", "powershell.exe")
+    try:
+        return subprocess.check_output(
+            [program, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", query],
+            encoding="utf-8", errors="replace", timeout=15,
+            creationflags=0x08000000, stderr=subprocess.PIPE)
+    # Python's own text for these repeats the whole query.
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Windows did not answer within 15 seconds.") from None
+    except subprocess.CalledProcessError as exc:
+        reason = next(filter(str.strip, (exc.stderr or "").splitlines()), "PowerShell gave no reason.")
+        raise RuntimeError(reason.strip()[:200]) from None
+
+
+def _records(raw):
+    return _list(json.loads(raw.lstrip("\ufeff")) if raw.strip() else None)
+
+
+def parse_windows_link(raw, name):
+    """One adapter's speed in Mbps and duplex, or None for each that Windows does not give."""
+    rows = [row for row in _records(raw) if row.get("Name") == name]
+    if len(rows) != 1:
+        return None, None
+    row, = rows
+    # FullDuplex can be blank, and Microsoft does not say that false means half.
+    duplex = {1: "Half", 2: "Full"}.get(row.get("MediaDuplexState"), "Full" if row.get("FullDuplex") is True else None)
+    speed = (row.get("Speed") or 0) // 10 ** 6
+    # An unknown speed is sent as 0 or as the largest number. Duplex means nothing on Wi-Fi. 6 is Ethernet.
+    return speed if 0 < speed < 10 ** 7 else None, duplex if row.get("InterfaceType") == 6 else None
+
+
+def read_windows_link(name):
+    try:
+        return parse_windows_link(_powershell(WINDOWS_LINK_QUERY), name)
+    except Exception:
+        return None, None
+
+
+class WindowsLink:
+    """The speed and duplex that psutil cannot give on Windows.
+
+    Asking takes about a second, so read() answers from memory. update() asks again, from a
+    worker, if the link has changed or ten seconds have passed, because a cable can be moved
+    between two readings. Wi-Fi changes speed all the time and has no duplex to miss, so there
+    it asks once a minute.
+    """
+
+    _busy = threading.Lock()  # Shared by them all, so that a loose cable cannot start several at once.
+
+    def __init__(self):
+        self._last = None, 0, (None, None)  # Replaced as a whole, so that a reader never sees half of it.
+
+    def read(self, name, speed):
+        link, _, answer = self._last
+        return answer if link == (name, speed) else (None, None)
+
+    def update(self, name, speed):
+        link, asked, (known, duplex) = self._last
+        if duplex or not speed:
+            recent = link == (name, speed) and monotonic() - asked < 10
+        else:
+            # A speed without a duplex is Wi-Fi. With neither, Windows did not answer, so try again soon.
+            recent = link and link[0] == name and monotonic() - asked < (60 if known else 10)
+        if recent or not self._busy.acquire(blocking=False):
+            return
+        try:
+            answer = read_windows_link(name)
+            self._last = (name, speed), monotonic(), answer
+        finally:
+            self._busy.release()
+
+
+def mac_link_active(name):
+    """Whether macOS sees a link on this port. None means it has no such thing, like a tunnel."""
+    return _MacStore().get(f"State:/Network/Interface/{name}/Link").get("Active")
+
+
+def link_state(name, stat):
+    """Whether an adapter is up, its speed in Mbps and its duplex. None is unknown.
+
+    Takes psutil's row and leaves out what it cannot know. On a Mac it calls a port with no
+    cable up. On Windows it always says full duplex, and its speed stops at 4294 Mbps.
+    """
+    up = stat.isup
+    if up and sys.platform == "darwin":
+        try:
+            up = mac_link_active(name) is not False
+        except Exception:
+            up = None
+    if up is False:
+        return False, None, None
+    speed = stat.speed if stat.speed and stat.speed > 0 else None
+    duplex = {psutil.NIC_DUPLEX_FULL: "Full", psutil.NIC_DUPLEX_HALF: "Half"}.get(stat.duplex)
+    if sys.platform == "win32":
+        speed, duplex = speed if speed and speed < 4294 else None, None
+    return up, speed, duplex
+
+
 def parse_windows_config(raw, iface, iface_ip=None, iface_mac=None):
-    records = _list(json.loads(raw.lstrip("\ufeff")) if raw.strip() else None)
+    records = _records(raw)
     matches = [r for r in records if _identity(r.get("SettingID")) == _identity(iface)
                or str(r.get("Description", "")).casefold() == str(iface).casefold()]
     # A known GUID must never silently fall back to another adapter.
@@ -252,11 +371,7 @@ def get_platform_ip_config(iface, iface_ip=None, iface_mac=None):
         if not iface:
             raise ValueError("Choose a network adapter before loading IP information.")
         if sys.platform == "win32":
-            raw = subprocess.check_output(
-                ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_QUERY],
-                encoding="utf-8", errors="replace", timeout=15,
-                creationflags=0x08000000, stderr=subprocess.PIPE)
-            return parse_windows_config(raw, iface, iface_ip, iface_mac)
+            return parse_windows_config(_powershell(WINDOWS_QUERY), iface, iface_ip, iface_mac)
         if sys.platform == "darwin":
             return read_macos_config(iface, iface_mac)
         raise RuntimeError("IP configuration is currently supported on Windows and macOS.")

@@ -862,7 +862,8 @@ class FlowTab:
             now = monotonic()
             if now - self._last_check >= 1:
                 self._last_check = now
-                if self._view != "Native" and not engine.offline() and self.state.attachment.active:
+                # On every page, because Port ID details lapse after five seconds without a check.
+                if not engine.offline() and self.state.attachment.active:
                     self.state.attachment.check(path.snapshot(self.state.selected_iface))
                 if self.state.flow_busy and self._mode != "Native":
                     self._other.configure(text=self._scan_warning())

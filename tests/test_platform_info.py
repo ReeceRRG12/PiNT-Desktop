@@ -6,8 +6,11 @@ import subprocess
 import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
+import psutil
+
+from gui import monitor_tab
 from network import platform_info as platform
 
 
@@ -98,14 +101,173 @@ class WindowsConfigTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["timeout"], 15)
         self.assertIn("ConvertTo-Json", run.call_args.args[0][-1])
 
+    def test_powershell_is_started_by_its_full_path(self):
+        for root, expected in (("D:\\Win", "D:\\Win"), ("", "C:\\Windows")):
+            with patch.dict(platform.os.environ, SystemRoot=root), patch.object(
+                    platform.subprocess, "check_output", return_value="[]") as run:
+                platform._powershell("query")
+            self.assertEqual(run.call_args.args[0][0],
+                             expected + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+
+    def test_failures_are_short_and_never_repeat_the_query(self):
+        for error, reason in (
+                (subprocess.TimeoutExpired(["powershell.exe", platform.WINDOWS_QUERY], 15),
+                 "Windows did not answer within 15 seconds."),
+                (subprocess.CalledProcessError(1, ["powershell.exe", platform.WINDOWS_QUERY], stderr="\r\n"
+                                               "Get-CimInstance : Access denied\r\nAt line:4 char:1\r\n"),
+                 "Get-CimInstance : Access denied"),
+                (subprocess.CalledProcessError(1, ["powershell.exe", platform.WINDOWS_QUERY], stderr=""),
+                 "PowerShell gave no reason."),
+                (FileNotFoundError(2, "The system cannot find the file specified"),
+                 "[Errno 2] The system cannot find the file specified")):
+            with self.subTest(reason), patch.object(platform.sys, "platform", "win32"), patch.object(
+                    platform.subprocess, "check_output", side_effect=error):
+                self.assertEqual(platform.get_platform_ip_config(WIRED_GUID)["error"],
+                                 f"Could not read the selected adapter: {reason}")
+
     @unittest.skipUnless(sys.platform == "win32", "PowerShell parser requires Windows")
-    def test_exact_windows_query_parses_in_powershell(self):
-        encoded = base64.b64encode(platform.WINDOWS_QUERY.encode()).decode("ascii")
-        script = ("$ErrorActionPreference='Stop'; [scriptblock]::Create("
-                  "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"
-                  + encoded + "'))) | Out-Null")
-        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-                       check=True, timeout=15, capture_output=True)
+    def test_exact_windows_queries_parse_in_powershell(self):
+        for query in (platform.WINDOWS_QUERY, platform.WINDOWS_LINK_QUERY):
+            encoded = base64.b64encode(query.encode()).decode("ascii")
+            platform._powershell("$ErrorActionPreference='Stop'; [scriptblock]::Create("
+                                 "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"
+                                 + encoded + "'))) | Out-Null")
+
+    @unittest.skipUnless(sys.platform == "win32", "Needs the Windows adapter class")
+    def test_windows_has_every_link_property(self):
+        raw = platform._powershell("(Get-CimClass -Namespace root/StandardCimv2 -ClassName MSFT_NetAdapter)"
+                                   ".CimClassProperties.Name | ConvertTo-Json -Compress")
+        self.assertLessEqual({"Name", "InterfaceType", "Speed", "FullDuplex", "MediaDuplexState"}, set(json.loads(raw)))
+
+
+class LinkTests(unittest.TestCase):
+    wired = {"Name": "Ethernet", "InterfaceType": 6, "Speed": 10 ** 9, "FullDuplex": True, "MediaDuplexState": 2}
+
+    def state(self, system, speed=1000, up=True):
+        with patch.object(platform.sys, "platform", system):
+            return platform.link_state("en7", SimpleNamespace(isup=up, speed=speed, duplex=psutil.NIC_DUPLEX_FULL))
+
+    def test_mac_port_without_a_cable_is_down(self):
+        with patch.object(platform, "_MacStore") as store:
+            for link, expected in (({"Active": True}, (True, 1000, "Full")), ({"Active": False}, (False, None, None)),
+                                   ({}, (True, 1000, "Full"))):  # Tunnels have no such record.
+                store.return_value.get.return_value = link
+                self.assertEqual(self.state("darwin"), expected)
+            store.return_value.get.assert_called_with("State:/Network/Interface/en7/Link")
+            store.side_effect = OSError("SystemConfiguration unavailable")
+            self.assertEqual(self.state("darwin"), (None, 1000, "Full"))
+
+    def test_values_that_psutil_makes_up_on_windows_are_unknown(self):
+        self.assertEqual(self.state("win32"), (True, 1000, None))
+        self.assertEqual(self.state("win32", speed=4294), (True, None, None))
+        self.assertEqual(self.state("win32", up=False), (False, None, None))
+
+    def test_windows_duplex_is_shown_only_when_windows_is_clear(self):
+        for changes, expected in (
+                ({}, (1000, "Full")), (dict(Speed=10 ** 10), (10000, "Full")),
+                (dict(Speed=10 ** 8, FullDuplex=False, MediaDuplexState=1), (100, "Half")),
+                (dict(MediaDuplexState=None), (1000, "Full")),
+                (dict(FullDuplex=False, MediaDuplexState=0), (1000, None)),
+                (dict(FullDuplex=None, MediaDuplexState=None, Speed=None), (None, None)),
+                (dict(Speed=2 ** 64 - 1), (None, "Full")), (dict(Speed=0), (None, "Full")),
+                (dict(InterfaceType=71), (1000, None)), (dict(Name="Wi-Fi"), (None, None))):
+            with self.subTest(changes):
+                self.assertEqual(platform.parse_windows_link(json.dumps({**self.wired, **changes}), "Ethernet"), expected)
+        self.assertEqual(platform.parse_windows_link(json.dumps([self.wired] * 2), "Ethernet"), (None, None))
+
+    def test_windows_is_asked_again_after_a_change_or_ten_seconds(self):
+        with patch.object(platform, "read_windows_link", return_value=(1000, "Full")) as ask, patch.object(
+                platform, "monotonic", return_value=5) as clock:
+            link = platform.WindowsLink()
+            self.assertEqual(link.read("Ethernet", 1000), (None, None))
+            for now, speed, asked in ((5, 1000, 1), (14, 1000, 1), (15, 1000, 2), (16, 100, 3), (17, 100, 3)):
+                clock.return_value = now
+                link.update("Ethernet", speed)
+                self.assertEqual(ask.call_count, asked)
+            self.assertEqual(link.read("Ethernet", 100), (1000, "Full"))
+            self.assertEqual(link.read("Ethernet", 1000), (None, None))
+            # A slow answer must not start a queue of them, even if the link has dropped since.
+            ask.side_effect = lambda name: link.update(name, 10) or platform.WindowsLink().update(name, 10) or (10, "Half")
+            link.update("Ethernet", 10)
+            self.assertEqual(ask.call_count, 4)
+            # The wait starts when the answer arrives, so that a slow PC is not kept busy.
+            def slow(name):
+                clock.return_value += 12
+                return 100, "Full"
+            ask.side_effect = slow
+            link.update("Ethernet", 100)
+            link.update("Ethernet", 100)
+            self.assertEqual(ask.call_count, 5)
+        with patch.object(platform, "_powershell", side_effect=RuntimeError("Blocked")):
+            self.assertEqual(platform.read_windows_link("Ethernet"), (None, None))
+
+    def test_wifi_speed_changes_do_not_keep_starting_powershell(self):
+        with patch.object(platform, "read_windows_link", return_value=(866, None)) as ask, patch.object(
+                platform, "monotonic", return_value=5) as clock:
+            link = platform.WindowsLink()
+            for now, name, speed, asked in ((5, "Wi-Fi", 866, 1), (7, "Wi-Fi", 780, 1), (64, "Wi-Fi", 866, 1),
+                                            (65, "Wi-Fi", 866, 2), (66, "Ethernet", 1000, 3),
+                                            # Windows gives the only speed above 4294 Mbps.
+                                            (67, "Wi-Fi", None, 4), (76, "Wi-Fi", None, 4), (77, "Wi-Fi", None, 5)):
+                clock.return_value = now
+                link.update(name, speed)
+                self.assertEqual(ask.call_count, asked)
+
+    def test_a_check_that_windows_did_not_answer_is_repeated_soon(self):
+        with patch.object(platform, "read_windows_link", return_value=(None, None)) as ask, patch.object(
+                platform, "monotonic", return_value=5) as clock:
+            link = platform.WindowsLink()
+            # The wired port keeps one speed. Wi-Fi changes its speed, which must not bring the next check forward.
+            for now, name, speed, asked in ((5, "Ethernet", 1000, 1), (14, "Ethernet", 1000, 1), (15, "Ethernet", 1000, 2),
+                                            (16, "Wi-Fi", 866, 3), (18, "Wi-Fi", 780, 3), (26, "Wi-Fi", 866, 4)):
+                clock.return_value = now
+                link.update(name, speed)
+                self.assertEqual(ask.call_count, asked)
+            ask.return_value = 1000, "Half"
+            clock.return_value = 27
+            link.update("Ethernet", 1000)
+            self.assertEqual(link.read("Ethernet", 1000), (1000, "Half"))
+
+    def test_monitor_shows_half_duplex_on_windows_and_forgets_it_with_the_link(self):
+        tab = monitor_tab.MonitorTab.__new__(monitor_tab.MonitorTab)
+        tab._root, tab._windows_link = Mock(), platform.WindowsLink()
+        settings = SimpleNamespace(monitor_poll_ms=2000)
+        tab._state = SimpleNamespace(settings=settings)
+        stat = SimpleNamespace(isup=True, speed=100, duplex=psutil.NIC_DUPLEX_FULL)
+        with patch.object(platform.sys, "platform", "win32"), patch(
+                "psutil.net_if_stats", return_value={"Ethernet": stat}), patch.object(
+                monitor_tab, "_get_counters", return_value=None), patch.object(
+                platform, "read_windows_link", return_value=(100, "Half")) as ask:
+            def reading():
+                tab._fetch(1, "Ethernet")
+                return tab._root.after.call_args.args[2:5]
+            self.assertEqual([reading(), reading()], [(100, None, True), (100, "Half", True)])
+            stat.isup = False
+            self.assertEqual(reading(), (None, None, False))
+            stat.isup, ask.return_value = True, (100, "Full")
+            self.assertEqual([reading(), reading()], [(100, None, True), (100, "Full", True)])
+            stat.speed, ask.return_value = 4294, (10000, "Full")
+            self.assertEqual([reading(), reading()], [(None, None, True), (10000, "Full", True)])
+            # A longer interval leaves time to ask before every reading.
+            settings.monitor_poll_ms, stat.speed, ask.return_value = 5000, 100, (100, "Half")
+            self.assertEqual(reading(), (100, "Half", True))
+            ask.return_value, asked = (100, "Full"), ask.call_count
+            self.assertEqual(reading(), (100, "Full", True))
+            self.assertEqual(ask.call_count, asked + 1)
+
+    def test_monitor_never_calls_an_unknown_link_up_or_down(self):
+        tab = MagicMock(_running=True, _generation=1)
+        for reading, shown in (((1000, "Full", True), ("●  Up", "1000 Mbps", "Full")),
+                               ((None, None, True), ("●  Up", "Unknown", "Unknown")),
+                               ((None, None, False), ("●  Down", "—", "—")),
+                               ((None, None, None), ("●  Unknown", "Unknown", "Unknown"))):
+            monitor_tab.MonitorTab._refresh_ui(tab, *reading, None, 1)
+            self.assertEqual(tuple(getattr(tab, name).configure.call_args.kwargs["text"] for name in
+                                   ("_link_status_dot", "_speed_val", "_duplex_val")), shown)
+        with patch("psutil.net_if_stats", return_value={}):
+            self.assertEqual(monitor_tab._get_link_stats("en7"), (None, None, False))
+        with patch("psutil.net_if_stats", side_effect=OSError()):
+            self.assertEqual(monitor_tab._get_link_stats("en7"), (None, None, None))
 
 
 class MacConfigTests(unittest.TestCase):

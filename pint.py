@@ -357,6 +357,9 @@ class PiNTApp:
             self._panels["flow"].place_forget()
         if key == "tap":
             self._tap_tab.on_show()
+        if key == "arp":
+            self._arp_tab.on_show()
+        self._iface_label.configure(text=get_iface_display(self._state.selected_iface))
         self._panels[key].tkraise()
         self._flow_status()
 
@@ -416,8 +419,11 @@ def check_npcap(parent):
 
 
 if __name__ == "__main__":
+    from gui.desktop import leave_start_folder
     from gui.scale_manager import detect_scale, apply_scale
 
+    if sys.platform == "win32":
+        leave_start_folder()  # Before anything loads Scapy.
     ctk.set_appearance_mode("dark")
     root = ctk.CTk()
     apply_scale(detect_scale(root))

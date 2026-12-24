@@ -4,6 +4,9 @@ One switch port sees only part of a network, so these rules keep the claims hone
 
 - Leaders conflict only within one PTP version, domain and VLAN, and only when
   they overlap for longer than an election. AES67 adds a separate PTPv2 leader.
+- A querier looks after its own VLAN only, so one elsewhere does not count.
+- Dante uses PTPv1. A PTPv2 leader, or a clock on another VLAN, does not show that
+  Dante has one.
 - Nothing is called missing until the time it normally takes to appear has passed.
 - A device that sends no clock traffic is "Not heard". It may still be synced.
 - Another device's join suggests that multicast is not being filtered on its way
@@ -25,7 +28,10 @@ FOLLOW_WAIT = 60       # Followers can leave up to a minute between requests.
 FOLLOW_TIMEOUT = 150
 HOLD = 10
 NUDGE_WAIT = 8
-_WORDS = {2: "Two", 3: "Three", 4: "Four", 5: "Five"}
+CHANGE_WINDOW = 300    # How long a change of clock leader matters.
+_LEADERS = 64          # Remembered in each clock domain.
+_ANYWHERE = "anywhere"  # Every VLAN. None already means untagged.
+_WORDS = {2: "Two", 3: "Three", 4: "Four", 5: "Five", _LEADERS: f"At least {_LEADERS}"}
 # Hyper-V, Parallels, VirtualBox and VMware. Others use locally administered addresses.
 _VIRTUAL = ("00:0c:29", "00:15:5d", "00:1c:42", "00:50:56", "08:00:27")
 
@@ -115,8 +121,9 @@ class _Leader:
 
 class _Domain:
     def __init__(self):
-        self.leaders = _Recent(16)
+        self.leaders = _Recent(_LEADERS)
         self.followers = _Recent(2048)
+        self.first = None  # When a leader was first heard.
         self.starts = deque(maxlen=8)
 
     def active(self, now):
@@ -142,6 +149,7 @@ class _Device:
 
 def _overlapping(items, wait):
     """Items that were active at the same time as another for longer than wait."""
+    items = [item for item in items if item.last - item.since > wait]
     return [item for item in items if any(
         other is not item and min(item.last, other.last) - max(item.since, other.since) > wait
         for other in items)]
@@ -170,6 +178,10 @@ def _plural(count, noun):
 
 def _identity(clock):
     return ":".join(clock[i:i + 2] for i in range(0, len(clock), 2))
+
+
+def _place(vlan):
+    return f"on VLAN {vlan}" if vlan else "untagged"
 
 
 def _by_address(address):
@@ -256,13 +268,23 @@ class TapState:
     def _lead(self, event, now):
         key = event.vlan, event.version, event.domain
         domain = self._domains.touch(key, _Domain)
+        if event.clock not in domain.leaders and len(domain.leaders) == _LEADERS:
+            oldest = next(iter(domain.leaders.values()))
+            if now - oldest.last <= oldest.hold:
+                return  # Making room would forget a leader that is still active, and hide the conflict.
         leader = domain.leaders.touch(event.clock, lambda: _Leader(event.clock, event.version, now, now))
         self._expire(key, leader, now)
         if leader.quiet:
-            leader.quiet, leader.since = False, now
-            what = "started leading" if domain.starts else "was leading when first heard"
-            domain.starts.append(now)
-            self._changes.append((self._wall(), key, leader.clock, what))
+            leader.quiet, leader.since, leader.interval = False, now, event.interval
+            # Leaders first heard together were there already. Counting each one as a change
+            # would report an unstable clock for minutes after the fault had been fixed.
+            already = domain.first is None or now - domain.first <= leader.hold
+            if domain.first is None:
+                domain.first = now
+            if not already or not domain.starts:
+                domain.starts.append(now)
+            self._changes.append((self._wall(), key, leader.clock,
+                                  "was leading when first heard" if already else "started leading"))
         leader.last, leader.rank, leader.interval = now, event.rank, event.interval
         leader.sources.touch(event.source, list)[:] = event.sender, now
 
@@ -364,6 +386,63 @@ class TapState:
         for vlan in {item.vlan for item in self._general(now)}:
             found += _overlapping([item for item in self._general(now) if item.vlan == vlan], HOLD)
         return found
+
+    def _clocks(self, now):
+        """Sort the clocks into running, stopped, and stopped some time ago with another in its place.
+
+        Dante uses PTPv1, so a PTPv2 leader never takes its place.
+        """
+        live = [(key, domain.active(now)) for key, domain in self._domains.items() if domain.active(now)]
+        stopped, replaced = [], []
+        for key, domain in self._domains.items():
+            if domain.leaders and not domain.active(now):
+                quiet = now - max(item.last for item in domain.leaders.values())
+                old = quiet > CHANGE_WINDOW and any(
+                    vlan == key[0] and version <= key[1] for (vlan, version, _), _ in live)
+                (replaced if old else stopped).append((key, quiet))
+        return live, stopped, replaced
+
+    def _near(self):
+        """The VLANs of Dante devices in this subnet. A gateway can relay names from other networks."""
+        return {device.vlan for device in self._devices.values()
+                if not self._network or _inside(self._address(device), self._network)}
+
+    def _querier_state(self, now, vlan):
+        """Whether queries on this VLAN are active, stopped, nameless (only from 0.0.0.0) or none."""
+        found = {(item.kind, now - item.last <= item.hold) for item in self._queriers.values()
+                 if vlan in (item.vlan, _ANYWHERE)}
+        return ("active" if ("general", True) in found else "stopped" if ("general", False) in found else
+                "nameless" if ("proxy", True) in found else "none")
+
+    def _querier_gaps(self, now):
+        """The VLANs that need a querier, and those of them without one.
+
+        They are those with a clock or Dante devices. With neither, a querier anywhere will do.
+        """
+        live, stopped, _ = self._clocks(now)
+        vlans = {key[0] for key, _ in live + stopped} | self._near() or {_ANYWHERE}
+        return vlans, sorted((vlan for vlan in vlans if self._querier_state(now, vlan) != "active"),
+                             key=lambda vlan: vlan if isinstance(vlan, int) else 0)
+
+    def _querier_problem(self, now, elapsed, vlan):
+        """What is wrong with the querier on this VLAN, as a sentence without its full stop."""
+        state = self._querier_state(now, vlan)
+        if state == "active":
+            return ""
+        text = {"stopped": "The querier has stopped", "nameless": "Queries arrive only from 0.0.0.0",
+                "none": "No querier has been heard"}[state]
+        if isinstance(vlan, int):
+            text += f" on VLAN {vlan}"
+        elif self._general(now):
+            text += " on the untagged VLAN"
+        return text + (" yet" if state == "none" and elapsed < QUERY_WAIT else "")
+
+    def _querier_note(self, now, elapsed, vlan):
+        """Add any querier problem to a clock fault, so that neither hides the other."""
+        gaps = self._querier_gaps(now)[1] if elapsed >= QUERY_WAIT else []
+        if vlan in gaps:
+            return f" {self._querier_problem(now, elapsed, vlan)}, which can cause this."
+        return f" {self._querier_problem(now, elapsed, gaps[0])}." if gaps else ""
 
     def _joiners(self, now):
         """The VLAN and address of each device whose join has reached this port lately."""
@@ -473,21 +552,26 @@ class TapState:
 
     def _querier_card(self, now, elapsed):
         rivals, general = self._rival_queriers(now), self._general(now)
-        if rivals:
+        vlans, gaps = self._querier_gaps(now)
+        if rivals and not (gaps and elapsed >= QUERY_WAIT):
             return Card(_plural(len(rivals), "querier"), ", ".join(item.address for item in rivals[:3]), "warn")
-        if general:
-            item = max(general, key=lambda entry: entry.last)
+        if not gaps:
+            item = max((item for item in general if vlans & {item.vlan, _ANYWHERE}), key=lambda entry: entry.last)
             interval = self._interval(item)
             interval = interval[0].lower() + interval[1:] if interval else "interval not measured yet"
             return Card(item.address, f"IGMPv{item.version}, {interval}", "good")
-        past = [item for item in self._queriers.values() if item.kind == "general"]
-        if past:
-            item = max(past, key=lambda entry: entry.last)
+        vlan, state = gaps[0], self._querier_state(now, gaps[0])
+        if state == "stopped":
+            item = max((item for item in self._queriers.values() if item.kind == "general"
+                        and vlan in (item.vlan, _ANYWHERE)), key=lambda entry: entry.last)
             return Card("Stopped", f"{item.address}, last heard {span(now - item.last)} ago", "warn")
-        if any(item.kind == "proxy" and now - item.last <= item.hold for item in self._queriers.values()):
+        if state == "nameless":
             return Card("No address", "Queries only from 0.0.0.0", "warn")
         if elapsed < QUERY_WAIT:
             return Card("Listening", f"{span(elapsed)} of {span(QUERY_WAIT)}")
+        if general:
+            return Card(f"None on VLAN {vlan}" if vlan else "None on this VLAN",
+                        f"{general[0].address} is {_place(general[0].vlan)}", "warn")
         return Card("None heard", f"Listened for {span(elapsed)}", "warn")
 
     def _leader_card(self, now, elapsed):
@@ -558,7 +642,7 @@ class TapState:
         if self._joins:
             (vlan, _), (source, last) = next(reversed(self._joins.items()))
             why = ("A querier is still asking, so filtering may have started or that device may have stopped."
-                   if self._general(now) else
+                   if self._querier_state(now, vlan) == "active" else
                    "Devices repeat joins only when a querier asks, so this does not prove that filtering has started.")
             return Card("No joins heard lately",
                         f"The last was from {self._device_name(vlan, source)}, {span(now - last)} ago. {why}")
@@ -568,39 +652,44 @@ class TapState:
                                              "that multicast is being filtered.")
 
     def _verdict(self, now, elapsed, rows):
-        general, rivals = self._general(now), self._rival_queriers(now)
-        domains = list(self._domains.values())
-        conflict = max((len(domain.rivals(now)) for domain in domains), default=0)
-        live = [(key, domain.active(now)) for key, domain in self._domains.items() if domain.active(now)]
-        led = any(domain.leaders for domain in domains)
+        live, stopped, replaced = self._clocks(now)
+        rivals, gaps = self._rival_queriers(now), self._querier_gaps(now)[1]
 
+        conflict, key = max(((len(domain.rivals(now)), key) for key, domain in self._domains.items()),
+                            key=lambda item: item[0], default=(0, None))
         if conflict:
-            count = _WORDS.get(conflict, str(conflict))
-            text = f"{count} leaders are active in one clock domain"
-            if rivals:
+            text = f"{_WORDS.get(conflict, str(conflict))} leaders are active in one clock domain"
+            problem = self._querier_problem(now, elapsed, key[0])
+            if any(item.vlan == key[0] for item in rivals):
                 text += (". More than one querier is active too. Check the querier settings first, "
                          "then IGMP snooping on each switch.")
-            elif general:
+            elif problem:
+                text += f" and {problem[0].lower()}{problem[1:]}. Check IGMP snooping and the querier on this VLAN."
+            else:
                 text += (", although a querier is present. Check IGMP snooping on each switch "
                          "and the links between them.")
-            else:
-                text += (" and no querier has been heard" + ("" if elapsed >= QUERY_WAIT else " yet")
-                         + ". Check IGMP snooping and the querier on this VLAN.")
             return Card("Likely multicast fault", text, "bad")
 
-        stopped = [key for key, domain in self._domains.items() if domain.leaders and not domain.active(now)]
         if stopped:
+            key = stopped[0][0]
             return Card("Clock traffic has stopped",
-                        f"The {self._clock_name(stopped[0])} leader went quiet and nothing has replaced it. "
-                        "Either it is off the network or its multicast no longer reaches this port.", "warn")
+                        f"The {self._clock_name(key)} leader went quiet and nothing has replaced it. "
+                        "Either it is off the network or its multicast no longer reaches this port."
+                        + self._querier_note(now, elapsed, key[0]), "warn")
 
-        if any(sum(now - start < 300 for start in domain.starts) >= 4 for domain in domains):
-            return Card("The clock leader keeps changing",
-                        "Several changes in five minutes suggest that clock traffic is being lost. "
-                        "Check IGMP snooping, then the links between switches.", "warn")
+        for key, domain in self._domains.items():
+            if sum(now - start < CHANGE_WINDOW for start in domain.starts) >= 4:
+                return Card("The clock leader keeps changing",
+                            "Several changes in five minutes suggest that clock traffic is being lost. "
+                            "Check IGMP snooping, then the links between switches."
+                            + self._querier_note(now, elapsed, key[0]), "warn")
 
-        if rows and not led and elapsed >= CLOCK_WAIT:
-            return self._no_clock(rows, general, elapsed)
+        no_clock = self._no_clock(now, elapsed, rows) if rows and elapsed >= CLOCK_WAIT else None
+        if no_clock:
+            return no_clock
+
+        if gaps and elapsed >= QUERY_WAIT:
+            return self._no_querier(now, gaps[0])
 
         if rivals:
             return Card("More than one querier",
@@ -612,11 +701,7 @@ class TapState:
                         "More than one leader has been heard. This is normal for a few seconds. "
                         "It is a fault if both stay active.")
 
-        if not general and (elapsed >= QUERY_WAIT or any(
-                item.kind == "general" for item in self._queriers.values())):
-            return self._no_querier(now, elapsed, bool(live), bool(rows))
-
-        if not general:
+        if gaps:
             seen = "The clock looks steady so far. " if live else ""
             return Card("Listening", f"{seen}A querier can take up to {span(QUERY_WAIT)} to appear.")
 
@@ -629,53 +714,85 @@ class TapState:
         if elapsed < CLOCK_WAIT:  # A second leader needs time to show itself.
             return Card("Listening", "A querier is present and the clock looks steady so far. "
                                      f"Allow {span(CLOCK_WAIT)} to rule out a second leader.")
-        return Card("No fault found at this port", self._healthy(live, rows), "good")
+        clocked = {key[0] for key, _ in live if key[1] == 1}
+        others = [device.vlan for device in self._devices.values() if device.vlan not in clocked]
+        if others:
+            where = f" on VLAN {others[0]}" if others[0] and len(set(others)) == 1 else ""
+            return Card("Dante clock not confirmed",
+                        f"{_plural(len(others), 'Dante device')} answered{where}, but no PTPv1 clock was heard with "
+                        f"{'it' if len(others) == 1 else 'them'}. This can be normal on a trunk port, with Dante Domain "
+                        "Manager, or if a gateway is relaying the names. To be sure, use an access port on the same "
+                        "VLAN and an address in the same subnet.")
+        return Card("No fault found at this port", self._healthy(live, replaced, rows), "good")
 
-    def _no_clock(self, rows, general, elapsed):
-        if self.joined is False:
+    def _no_clock(self, now, elapsed, rows):
+        """Dante devices answered. Return a result if the PTPv1 clock they share has not been heard with them."""
+        led, near = [key for key, domain in self._domains.items() if domain.leaders], self._near()
+        versions = {version for vlan, version, _ in led if vlan in near}
+        if 1 in versions or led and not near:
+            return None
+        if self.joined is False and not versions:
             return Card("The clock could not be checked",
                         "PiNT could not ask the switch for clock traffic on this adapter, so a switch with "
                         "IGMP snooping would hide it.", "warn")
         found = _plural(len(rows), "Dante device")
-        if self._network and not any(_inside(row.values[1], self._network) for row in rows):
+        problem = self._querier_problem(now, elapsed, None if None in near else min(near, default=_ANYWHERE))
+        problem = f" {problem}." if problem else ""
+        if not near:
             return Card("No clock heard",
-                        f"{found} answered from another subnet. A gateway may be relaying the names, "
-                        "in which case no clock is expected at this port.")
-        missing = "" if general else " No querier has been heard" + (
-            "." if elapsed >= QUERY_WAIT else " yet.")
-        return Card("No clock heard",
-                    f"{found} answered, but no clock traffic has reached this port.{missing} "
-                    "Check IGMP snooping and the querier on this VLAN.", "warn")
+                        f"{found} answered from another subnet. A gateway may be relaying the names, in which case "
+                        f"no clock is expected at this port. To be sure, use an address in the same subnet.{problem}")
+        if versions:
+            return Card("No PTPv1 clock heard",
+                        f"{found} answered, but the only clock on the same VLAN is PTPv2. Dante uses PTPv1, unless "
+                        f"Dante Domain Manager has turned it off.{problem} Check IGMP snooping and the links "
+                        "between switches, then the sync status in Dante Controller.", "warn")
+        clock = "the only clock heard is on another VLAN" if led else "no clock traffic has reached this port"
+        return Card("No clock heard", f"{found} answered, but {clock}.{problem} "
+                                      "Check IGMP snooping and the querier on this VLAN.", "warn")
 
-    def _no_querier(self, now, elapsed, live, devices):
-        if any(item.kind == "general" for item in self._queriers.values()):
+    def _no_querier(self, now, vlan):
+        state, others = self._querier_state(now, vlan), self._general(now)
+        if state == "stopped":
             return Card("The querier has stopped",
                         "Queries were heard earlier and then went quiet. With IGMP snooping on, multicast "
                         "can stop within a few minutes.", "warn")
-        if any(item.kind == "proxy" and now - item.last <= item.hold for item in self._queriers.values()):
+        if state == "nameless":
             return Card("The querier has no address",
                         "Queries arrive only from 0.0.0.0, which some switches and devices ignore. "
                         "Give the querier an IP address on this VLAN.", "warn")
-        if not live and not devices:
+        if vlan == _ANYWHERE:
             return Card("No querier, clock or Dante devices heard",
                         "Check that this port is on the AV VLAN.", "warn")
-        if self._joiners(now):
+        if any(place == vlan for place, _ in self._joiners(now)):
             return Card("No querier heard",
                         "This may be normal here, because other devices' joins reach this port and IGMP snooping "
                         "would normally hide them. Any switch with snooping on still needs a querier.", "warn")
+        if others:
+            where = _place(others[0].vlan) if len({item.vlan for item in others}) == 1 else "on other VLANs"
+            led = any(key[0] == vlan and domain.leaders for key, domain in self._domains.items())
+            return Card("No querier heard",
+                        f"{'The clock traffic is' if led else 'Dante devices are'} {_place(vlan)}, but queries were "
+                        f"only heard {where}. "
+                        "With IGMP snooping on, each VLAN needs its own querier or multicast can stop after a "
+                        "few minutes.", "warn")
         return Card("No querier heard",
                     "With IGMP snooping on, this VLAN needs a querier or multicast can stop after a few minutes. "
                     "If snooping is off on every switch, this is normal.", "warn")
 
-    @staticmethod
-    def _healthy(live, rows):
+    def _healthy(self, live, replaced, rows):
         versions = sorted(key[1] for key, _ in live)
-        if versions == [1, 2]:
+        if len({key[0] for key, _ in live}) > 1:
+            text = "One querier on each VLAN, and one leader in each clock domain."
+        elif versions == [1, 2]:
             text = "One querier, one PTPv1 leader and one PTPv2 leader. Having both is normal with AES67 on."
         elif len(live) == 1:
             text = "One querier and one leader."
         else:
             text = "One querier, and one leader in each clock domain."
+        if replaced:
+            key, quiet = min(replaced, key=lambda item: item[1])
+            text += f" The {self._clock_name(key)} clock stopped {span(quiet)} ago."
         silent = sum(row.values[3] == "Not heard" for row in rows)
         if silent:
             text += (f" {_plural(silent, 'device')} {'was' if silent == 1 else 'were'} not heard on the clock. "

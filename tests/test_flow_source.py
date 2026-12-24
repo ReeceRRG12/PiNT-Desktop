@@ -171,6 +171,7 @@ class AdapterMetadataTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, PINT_FLOW_OFFLINE="1"))
         addrs = self.enterContext(patch.object(psutil, "net_if_addrs", return_value=adapters))
         self.enterContext(patch.object(psutil, "net_if_stats", return_value=stats))
+        self.enterContext(patch("network.platform_info.mac_link_active", return_value=True))
         for name in ("psutil.net_io_counters", "socket.if_nametoindex", "socket.socket.__init__",
                      "socket.getaddrinfo", "subprocess.Popen", "network.flow_path.route"):
             attempt = self.enterContext(patch(name, side_effect=AssertionError(name)))

@@ -197,6 +197,17 @@ class NativeViewTests(unittest.TestCase):
         self.assertIsNone(tab._worker)
         self.assertIsNone(tab._binary)
 
+    def test_port_id_details_are_kept_alive_on_every_page(self):
+        tab = self.tab
+        for tab._view in ("Native", "Client", "Server", "Results"):
+            tab._last_check = 0
+            with self.subTest(tab._view), patch("gui.flow_tab.engine.offline", return_value=False), patch(
+                    "gui.flow_tab.path.snapshot", return_value="current link") as snapshot:
+                tab._tick()
+                snapshot.assert_called_once_with("en7")
+                tab.state.attachment.check.assert_called_once_with("current link")
+            tab.state.attachment.check.reset_mock()
+
     def test_adapter_change_in_native_resets_stock_source_on_next_visit(self):
         from network.flow_path import Snapshot
         tab = self.tab

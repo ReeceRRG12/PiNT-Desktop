@@ -4,6 +4,7 @@ import math
 
 import customtkinter as ctk
 from gui import theme, widgets
+from network import adapters
 from network.port_scanner import PRESET_LABELS, PRESET_PORTS
 
 
@@ -28,11 +29,10 @@ class PortScanTab:
         top = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
         top.pack(fill="x", padx=10, pady=(0, 2))
 
-        self._status = widgets.status_label(top, "Enter a host and press Scan")
-        self._status.pack(side="left")
-
         self._scan_btn = widgets.primary_button(top, "Scan", self._start_scan)
         self._scan_btn.pack(side="right")
+
+        self._status = widgets.toolbar_status(top, "Enter a host and press Scan")
 
         # ── Options row ───────────────────────────────────────────────────────
         opts = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
@@ -181,19 +181,19 @@ class PortScanTab:
 
         threading.Thread(
             target=self._run_scan,
-            args=(host, ports, timeout),
+            args=(host, ports, timeout, self._state.selected_iface),
             daemon=True).start()
 
-    def _run_scan(self, host, ports, timeout):
+    def _run_scan(self, host, ports, timeout, iface=None):
         def _progress(completed, total):
             pct = int(completed / total * 100) if total else 100
             self._root.after(0, self._set_progress, pct)
 
         try:
             from network.port_scanner import scan_ports
-            scan_ports(host, ports, timeout=timeout,
+            scan_ports(host, ports, timeout=timeout, iface=iface,
                        progress_callback=_progress,
-                       done_callback=lambda r: self._root.after(0, self._update_ui, r))
+                       done_callback=lambda r: self._root.after(0, self._update_ui, r, adapters.route_hint(iface)))
         except Exception as exc:
             self._root.after(0, self._scan_error, str(exc))
 
@@ -205,7 +205,7 @@ class PortScanTab:
     def _set_progress(self, pct):
         self._progress["value"] = pct
 
-    def _update_ui(self, results):
+    def _update_ui(self, results, hint=""):
         self._progress["value"] = 100
         self._results = results
         for d in results:
@@ -219,7 +219,7 @@ class PortScanTab:
                 text_color=theme.SUCCESS)
         else:
             self._status.configure(text=f"No open ports found on {host}", text_color=theme.FG_DIM)
-            self._detail.configure(text="Ports may be closed or filtered, or the host may be offline.")
+            self._detail.configure(text="Ports may be closed or filtered, or the host may be offline." + hint)
         self._scan_btn.configure(state="normal")
         if results:
             self._copy_btn.configure(state="normal")

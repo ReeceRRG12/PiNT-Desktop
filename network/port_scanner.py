@@ -3,6 +3,8 @@ import socket
 import math
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from network import adapters
+
 # ── Port presets ──────────────────────────────────────────────────────────────
 
 TOP_20 = [
@@ -92,9 +94,9 @@ _UNREACHABLE = {
 # ── Scanner ───────────────────────────────────────────────────────────────────
 
 def scan_ports(host, ports, timeout=1.0,
-               progress_callback=None, done_callback=None):
+               progress_callback=None, done_callback=None, iface=None):
     """
-    TCP connect-scan *ports* on *host*.
+    TCP connect-scan *ports* on *host*, through the adapter *iface* if one was chosen.
 
     progress_callback(completed: int, total: int) — called from background
     threads; callers must marshal to the UI thread if needed.
@@ -114,9 +116,11 @@ def scan_ports(host, ports, timeout=1.0,
     # Resolve once before starting workers. A DNS failure is a scan error,
     # not evidence that every requested port is closed.
     address = socket.gethostbyname(host) if total else host
+    use_adapter = adapters.binder(iface, address)
 
     def _check(port):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            use_adapter(sock)
             sock.settimeout(timeout)
             return sock.connect_ex((address, port))
 
@@ -135,7 +139,7 @@ def scan_ports(host, ports, timeout=1.0,
                 progress_callback(completed, total)
 
     if total and unreachable == total:
-        raise OSError(f"Cannot reach {host}. Check the cable, adapter and address.")
+        raise OSError(f"Cannot reach {host}. Check the cable, adapter and address." + adapters.route_hint(iface))
 
     open_ports.sort(key=lambda x: x["port"])
 

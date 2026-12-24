@@ -11,6 +11,11 @@ from network.cdp_parser import parse_cdp
 from network import mdns_scanner, snmp_query
 
 
+def setUpModule():
+    # Scans look up their adapter first. Accept any name, so that no test reads this computer's.
+    unittest.enterModuleContext(patch("network.adapters.find", side_effect=lambda iface: iface))
+
+
 def cdp_packet(addresses):
     """Ethernet / LLC SNAP / CDPv2 with an Address TLV."""
     value = struct.pack("!I", len(addresses)) + b"".join(addresses)

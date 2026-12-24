@@ -1,7 +1,10 @@
-from scapy.all import sniff, DNS, IP, IPv6, conf, get_if_addr
+from scapy.all import sniff, DNS, IP, IPv6, get_if_addr
 import re
 import socket
 import threading
+
+from network import adapters
+from network.capture import AdapterError, capture_error_message
 
 def clean_friendly_name(name, service_type):
     name = name.rstrip(".")
@@ -66,11 +69,11 @@ def _dns_name(value):
     return strip_local(str(value)).casefold()
 
 
-def send_mdns_queries(queries, iface=None):
-    address = get_if_addr(iface or conf.iface)
+def send_mdns_queries(queries, iface):
+    address = get_if_addr(iface)
     if not address or address == "0.0.0.0":
-        # Passive IPv6 discovery is still possible without an IPv4 address.
-        return
+        # Passive IPv6 discovery is still possible, so report this once the scan has finished.
+        raise AdapterError("this adapter has no IPv4 address")
     for q in queries:
         qname = b""
         for part in q.rstrip(".").split("."):
@@ -125,7 +128,6 @@ def scan_mdns(callback, timeout=30, iface=None, error_callback=None, warning_cal
                 return
 
     query_thread = threading.Thread(target=delayed_queries, daemon=True)
-    query_thread.start()
 
     def parse_rr_chain(section):
         for rr in _iter_records(section):
@@ -194,16 +196,13 @@ def scan_mdns(callback, timeout=30, iface=None, error_callback=None, warning_cal
         except Exception as e:
             print(f"mDNS parse error: {e}")
 
-    sniff_kwargs = {"filter": "udp port 5353", "prn": handle_packet,
-                    "timeout": timeout, "store": False}
-    if iface:
-        sniff_kwargs["iface"] = iface
     try:
-        sniff(**sniff_kwargs)
+        iface = adapters.find(iface)
+        query_thread.start()
+        sniff(iface=iface, filter="udp port 5353", prn=handle_packet, timeout=timeout, store=False)
     except Exception as exc:
         if error_callback is None:
             raise
-        from network.capture import capture_error_message
         error_callback(capture_error_message(exc))
         return
     finally:

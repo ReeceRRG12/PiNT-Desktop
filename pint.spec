@@ -1,6 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import os
+from pathlib import Path
+import runpy
+
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
+from PyInstaller.utils.win32.winutils import update_exe_pe_checksum
 
 ctk_datas = collect_data_files('customtkinter')
 
@@ -63,6 +68,7 @@ a = Analysis(
         'gui.theme',
         'gui.widgets',
         'network',
+        'network.adapters',
         'network.scanner',
         'network.lldp_parser',
         'network.cdp_parser',
@@ -80,12 +86,15 @@ a = Analysis(
     ],
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[],
+    runtime_hooks=['scripts/windows_libraries.py'],  # PyInstaller runs these before its own.
     excludes=[],
     noarchive=False,
     optimize=0,
 )
 pyz = PYZ(a.pure)
+
+# PyInstaller can reuse an EXE that it takes to be up to date. The step below needs a new one.
+Path(DISTPATH, 'pint.exe').unlink(missing_ok=True)
 
 exe = EXE(
     pyz,
@@ -109,3 +118,9 @@ exe = EXE(
     icon=['logo.ico'],
     version='version_info.txt',
 )
+
+# PyInstaller's launcher runs before PiNT does, and needs the same care over which files it opens.
+launcher = runpy.run_path(os.path.join(SPECPATH, 'scripts', 'windows_launcher.py'))
+program = Path(exe.name)
+program.write_bytes(launcher['search_windows_only'](program.read_bytes()))
+update_exe_pe_checksum(exe.name)

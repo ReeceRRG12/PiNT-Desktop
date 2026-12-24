@@ -16,18 +16,14 @@ from time import monotonic
 
 import psutil
 
-from network import tap_packets as packets
-from network.capture import capture_error_message
+from network import adapters, tap_packets as packets
+from network.capture import AdapterError, capture_error_message
 from network.flow_path import snapshot
 from network.flow_source import sources
 from network.tap_state import TapState
 
 _REPORT_EVERY = 60
 _LOST = "The adapter lost its link or changed address. Press Start once it is connected."
-
-
-class TapError(Exception):
-    """A setup problem that can be shown as it is."""
 
 
 @dataclass(frozen=True)
@@ -43,8 +39,8 @@ def find_link(name):
     snap = snapshot(name)
     addresses = sources(snap)
     if not addresses or not snap.mac:
-        raise TapError("This adapter has no Ethernet link with an IPv4 address. "
-                       "Connect it, or choose another adapter.")
+        raise AdapterError("This adapter has no Ethernet link with an IPv4 address. "
+                           "Connect it, or choose another adapter.")
     # A self-assigned address works, but use a configured one if there is a choice.
     address = min(addresses, key=lambda item: IPv4Address(item).is_link_local)
     network = next((IPv4Network(f"{address}/{row.netmask}", strict=False)
@@ -92,8 +88,6 @@ class Listener:
         try:
             link, sock = self._open()
             self._listen(link, sock)
-        except TapError as exc:
-            self._finish(str(exc))
         except Exception as exc:
             self._finish(capture_error_message(exc))
         finally:
@@ -101,36 +95,10 @@ class Listener:
                 sock.close()
 
     def _open(self):
-        from scapy.all import conf
-        from scapy.interfaces import resolve_iface
         import zeroconf  # noqa: F401  Load it now, not while the window waits for a reply.
 
-        iface = resolve_iface(self._iface or conf.iface)
-        link = find_link(iface.network_name)
-        sock = iface.l2socket()(iface=iface, filter=packets.FILTER)
-        layer = getattr(sock, "guessed_cls", None) or getattr(sock, "LL", None)
-        if getattr(layer, "__name__", "") != "Ether":
-            sock.close()
-            raise TapError("This adapter does not carry Ethernet frames. Choose a wired adapter.")
-        return link, sock
-
-    @staticmethod
-    def _send(sock, *frames):
-        try:
-            for frame in frames:
-                if sock.send(frame) < 0:
-                    return False
-        except OSError:
-            return False
-        return True
-
-    @staticmethod
-    def _read(sock):
-        try:
-            return sock.recv_raw()[1]
-        except RecursionError:
-            # Scapy unpacks a full buffer recursively. It keeps the frames it reached.
-            return None
+        adapter = adapters.find(self._iface)
+        return find_link(adapter.network_name), adapters.open_ethernet(adapter, packets.FILTER)
 
     def _listen(self, link, sock):
         if self._stop.is_set():  # Stopped while the adapter was opening.
@@ -147,7 +115,7 @@ class Listener:
         while not self._stop.is_set():
             now = monotonic()
             if now >= join_at:
-                sent = self._send(sock, *report)
+                sent = adapters.send(sock, *report)
                 # Repeat the first report, because nothing confirms that it arrived.
                 join_at = now + (_REPORT_EVERY if sent and joined else 1 if sent else 5)
                 joined = sent
@@ -155,12 +123,12 @@ class Listener:
                     state.joined = sent
             if now >= ask_at:
                 # RFC 6762 asks for the gap between repeated questions to double.
-                self._send(sock, packets.dante_query(link.mac, link.address))
+                adapters.send(sock, packets.dante_query(link.mac, link.address))
                 ask_at, gap = now + gap, min(gap * 2, 3600)
             if now >= check_at:
                 missed = 0 if link.address in sources(snapshot(link.name)) else missed + 1
                 if missed > 1:
-                    raise TapError(_LOST)
+                    raise AdapterError(_LOST)
                 check_at = now + 2
 
             if self._nudge.is_set() and not steps:
@@ -169,10 +137,10 @@ class Listener:
             while steps and now >= steps[0][0]:
                 _, final, frames = steps.pop(0)
                 if not (final and state.nudge_answered):
-                    self._send(sock, *frames)
+                    adapters.send(sock, *frames)
 
             for ready in sock.select([sock], 0.2):
-                frame = self._read(ready)
+                frame = adapters.read(ready)
                 if not frame:
                     self._stop.wait(0.02)
                     continue

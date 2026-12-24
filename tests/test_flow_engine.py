@@ -1,9 +1,11 @@
 """Offline process tests, plus opt-in stock tests on private loopback ports."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import io
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import subprocess
 import sys
@@ -11,7 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import psutil
 
@@ -27,6 +29,31 @@ def client(binary=STANDARD, **overrides):
                     direction="upload", protocol="TCP", seconds=5,
                     streams=1, rate_mbps=1, interval=1)
     return engine.client_args(binary, **(settings | overrides))
+
+
+class WindowsStopTests(unittest.TestCase):
+    def test_stopping_without_a_console_is_not_an_error(self):
+        """Python 3.11 raises SystemError when a windowed build sends CTRL_BREAK."""
+        for name in ("CREATE_NO_WINDOW", "CREATE_NEW_PROCESS_GROUP"):
+            self.enterContext(patch.object(subprocess, name, 0, create=True))
+        self.enterContext(patch.object(signal, "CTRL_BREAK_EVENT", 1, create=True))
+        for error in (SystemError("<built-in function kill> returned a result with an exception set"),
+                      OSError(6, "The handle is invalid")):
+            stop, close_job = threading.Event(), Mock()
+            process = Mock(stdout=io.BytesIO(), stderr=io.BytesIO(), returncode=1)
+            process.send_signal.side_effect = error
+
+            def poll():
+                stop.set()  # Press Stop once the test is running.
+                return 1 if process.send_signal.called else None
+            process.poll = poll
+            with self.subTest(error=error), patch.object(engine.os, "name", "nt"), patch.object(
+                    engine, "offline", return_value=False), patch.object(
+                    engine, "_windows_job", return_value=close_job), patch.object(
+                    subprocess, "Popen", return_value=process):
+                outcome = engine.run(["iperf3.exe"], stop, 5, None)
+            self.assertEqual((outcome.status, outcome.message), ("cancelled", "Stopped."))
+            close_job.assert_called_once_with()
 
 
 class CommandTests(unittest.TestCase):

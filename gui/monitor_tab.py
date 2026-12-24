@@ -4,16 +4,25 @@ import socket
 
 import customtkinter as ctk
 from gui import theme, widgets
+from network import adapters
+from network.flow_path import snapshot
+from network.platform_info import WindowsLink, link_state
 
 
 def _find_psutil_iface(selected_scapy_iface):
     """
-    Match an explicit adapter by name, MAC or a unique IP address.
-    Only auto-detect may fall back to the first active non-loopback adapter.
+    Match an adapter by name, MAC or a unique IP address. Auto-detect uses the same
+    adapter as the other tools. Only if Scapy cannot name one does it fall back to the
+    first active non-loopback adapter.
     """
     import psutil
 
     addrs = psutil.net_if_addrs()
+    if not selected_scapy_iface:
+        try:
+            selected_scapy_iface = adapters.find(None).network_name
+        except Exception:
+            pass
     if selected_scapy_iface:
         if selected_scapy_iface in addrs:
             return selected_scapy_iface
@@ -45,7 +54,8 @@ def _find_psutil_iface(selected_scapy_iface):
                               addr.address == target_ip for addr in rows)]
             if len(matches) == 1:
                 return matches[0]
-        return None
+        # Scapy forgets an unplugged adapter at the next scan, and may not know that it is back.
+        return snapshot(selected_scapy_iface).name or None
 
     # Fallback: first adapter that has an IPv4 address and is up
     stats = psutil.net_if_stats()
@@ -61,20 +71,15 @@ def _find_psutil_iface(selected_scapy_iface):
 
 
 def _get_link_stats(psutil_iface):
-    """Return (speed_mbps, duplex_str, is_up) for a psutil interface name."""
+    """Return (speed_mbps, duplex_str, is_up) for a psutil interface name. None is unknown."""
     import psutil
     try:
         st = psutil.net_if_stats().get(psutil_iface)
-        if not st:
-            return 0, 'Unknown', False
-        duplex_map = {
-            psutil.NIC_DUPLEX_FULL:    'Full',
-            psutil.NIC_DUPLEX_HALF:    'Half',
-            psutil.NIC_DUPLEX_UNKNOWN: 'Unknown',
-        }
-        return st.speed, duplex_map.get(st.duplex, 'Unknown'), st.isup
+        # An adapter that has been unplugged is not listed at all.
+        up, speed, duplex = link_state(psutil_iface, st) if st else (False, None, None)
+        return speed, duplex, up
     except Exception:
-        return 0, 'Unknown', False
+        return None, None, None
 
 
 def _get_counters(psutil_iface):
@@ -225,6 +230,7 @@ class MonitorTab:
             return
 
         self._baseline = _get_counters(self._psutil_iface)
+        self._windows_link = WindowsLink()
         self._generation += 1
         self._running  = True
         self._start_btn.configure(state="disabled")
@@ -268,8 +274,22 @@ class MonitorTab:
         if not iface:
             return
         speed, duplex, is_up = _get_link_stats(iface)
+        windows, link = sys.platform == "win32", (iface, speed)
+        if windows and is_up:
+            if self._state.settings.monitor_poll_ms >= 5000:
+                # There is time to ask first. The cable may have moved since the last reading.
+                self._windows_link = WindowsLink()
+                self._windows_link.update(*link)
+            faster, duplex = self._windows_link.read(*link)
+            speed = speed or faster
+        elif windows:
+            # The link may come back at the same speed but another duplex.
+            self._windows_link = WindowsLink()
         current = _get_counters(iface)
         self._root.after(0, self._refresh_ui, speed, duplex, is_up, current, generation)
+        if windows and is_up:
+            # This takes about a second. With a short interval it comes last, and shows at the next reading.
+            self._windows_link.update(*link)
 
     def _refresh_ui(self, speed, duplex, is_up, current, generation):
         if not self._running or generation != self._generation:
@@ -277,15 +297,19 @@ class MonitorTab:
 
         if is_up:
             self._link_status_dot.configure(text="●  Up", text_color=theme.SUCCESS)
-        else:
+        elif is_up is False:
             self._link_status_dot.configure(text="●  Down", text_color=theme.ERROR)
+        else:
+            self._link_status_dot.configure(text="●  Unknown", text_color=theme.FG_DIM)
 
+        # With no link there is no speed or duplex to know.
+        missing = "—" if is_up is False else "Unknown"
         self._speed_val.configure(
-            text=f"{speed} Mbps" if speed else "Unknown",
-            text_color=theme.ACCENT if speed >= 1000 else theme.WARNING if speed > 0 else theme.FG_DIM)
+            text=f"{speed} Mbps" if speed else missing,
+            text_color=theme.FG_DIM if not speed else theme.ACCENT if speed >= 1000 else theme.WARNING)
 
         self._duplex_val.configure(
-            text=duplex,
+            text=duplex or missing,
             text_color=theme.SUCCESS if duplex == "Full" else theme.ERROR if duplex == "Half" else theme.FG_DIM)
 
         self._iface_val.configure(text=self._psutil_iface, text_color=theme.FG_DIM)

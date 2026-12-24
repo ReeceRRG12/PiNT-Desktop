@@ -62,6 +62,14 @@ class DhcpOptionRegressionTests(unittest.TestCase):
         with patch.object(ip_info, "sniff", side_effect=receive), patch.object(ip_info, "sendp"):
             self.assertEqual(ip_info.get_dhcp_options(iface="test-interface"), [])
 
+    def test_capture_failure_gives_guidance_instead_of_the_raw_error(self):
+        raw = "Sniffing and sending packets is not available at layer 2: winpcap is not installed. " * 9
+        with patch.object(ip_info, "sniff", side_effect=RuntimeError(raw)), patch(
+                "network.capture.sys.platform", "win32"):
+            (_, label, value, _), = ip_info.get_dhcp_options(iface="test-interface")
+        self.assertEqual((label, value), ("Error", "Packet capture is unavailable. Check Npcap installation and "
+                                          "your account's capture permissions, then retry."))
+
     def test_all_dns_and_router_addresses_and_routes_are_preserved(self):
         packet = self.ack([
             ("name_server", "192.0.2.53", "198.51.100.53"),

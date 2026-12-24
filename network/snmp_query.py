@@ -8,6 +8,8 @@ import secrets
 import time
 import math
 
+from network import adapters
+
 PYSNMP_AVAILABLE = True   # always True — no external library needed
 
 # ── Common OID presets ────────────────────────────────────────────────────────
@@ -171,6 +173,10 @@ def _decode_octets(raw):
     return text if printable and (text or not raw) else raw.hex()
 
 
+# SNMPv2c sends one of these in place of a value.
+_NO_VALUE = {0x80: '(noSuchObject)', 0x81: '(noSuchInstance)', 0x82: '(endOfMibView)'}
+
+
 def _decode_value(tag, raw, oid=""):
     if tag == 0x02:                     # Integer
         n = int.from_bytes(raw, 'big', signed=True)
@@ -192,9 +198,8 @@ def _decode_value(tag, raw, oid=""):
         t = int.from_bytes(raw, 'big')
         s = t // 100
         return f"{s // 86400}d {(s % 86400) // 3600}h {(s % 3600) // 60}m {s % 60}s"
-    if tag in (0x80, 0x81, 0x82):      # noSuchObject / noSuchInstance / endOfMibView
-        return {0x80: '(noSuchObject)', 0x81: '(noSuchInstance)',
-                0x82: '(endOfMibView)'}[tag]
+    if tag in _NO_VALUE:
+        return _NO_VALUE[tag]
     return f"0x{raw.hex()} (tag={tag:#04x})"
 
 
@@ -286,10 +291,10 @@ def _validate_transport(port, timeout):
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("Timeout must be a finite positive number")
 
-def snmp_get(host, community, oid, port=161, version=1, timeout=3):
+def snmp_get(host, community, oid, port=161, version=1, timeout=3, iface=None):
     """
     SNMP GET a single OID.  Returns (value_str, error_str).
-    version is 0 for SNMPv1 or 1 for SNMPv2c.
+    version is 0 for SNMPv1 or 1 for SNMPv2c. iface is the chosen adapter, if any.
     """
     req_id = secrets.randbits(31)
     sock = None
@@ -298,12 +303,15 @@ def snmp_get(host, community, oid, port=161, version=1, timeout=3):
         packet = _build_packet(0xA0, req_id, community, oid, version)
         peer = (socket.gethostbyname(host), port)
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        adapters.binder(iface, peer[0])(sock)
         results = _exchange(sock, packet, peer, req_id, community, version, timeout)
         if results and _oid_parts(results[0][0]) != _oid_parts(oid):
             raise ValueError("SNMP response returned a different OID")
+        if results and results[0][1] in _NO_VALUE.values():
+            return None, "The device returned no value for this OID. Use WALK to read a table."
         return (results[0][1], None) if results else (None, "Empty response")
     except socket.timeout:
-        return None, f"Timeout: no matching response from {host}:{port}"
+        return None, f"Timeout: no matching response from {host}:{port}." + adapters.route_hint(iface)
     except Exception as exc:
         return None, str(exc)
     finally:
@@ -312,9 +320,9 @@ def snmp_get(host, community, oid, port=161, version=1, timeout=3):
 
 
 def snmp_walk(host, community, base_oid, port=161, version=1,
-              timeout=3, row_callback=None):
+              timeout=3, row_callback=None, iface=None):
     """
-    SNMP WALK from base_oid using repeated GetNext requests.
+    SNMP WALK from base_oid using repeated GetNext requests. iface is the chosen adapter, if any.
 
     row_callback(oid_str, value_str, error_str) — error_str is None on success.
     """
@@ -331,6 +339,7 @@ def snmp_walk(host, community, base_oid, port=161, version=1,
             packet = _build_packet(0xA1, req_id, community, current, version)
             if sock is None:
                 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                adapters.binder(iface, peer[0])(sock)
             results = _exchange(sock, packet, peer, req_id, community, version, timeout)
             if not results:
                 raise ValueError("Empty SNMP WALK response")
@@ -338,7 +347,7 @@ def snmp_walk(host, community, base_oid, port=161, version=1,
             oid_parts = _oid_parts(oid_str)
             if oid_parts[:len(base_parts)] != base_parts:
                 break
-            if val_str in ('(endOfMibView)', '(noSuchObject)', '(noSuchInstance)'):
+            if val_str in _NO_VALUE.values():
                 break
             if oid_parts <= current_parts:
                 raise ValueError("SNMP WALK returned a repeated or backwards OID")
@@ -348,7 +357,8 @@ def snmp_walk(host, community, base_oid, port=161, version=1,
             current_parts = oid_parts
     except socket.timeout:
         if row_callback:
-            row_callback(None, None, f"Timeout: WALK incomplete at {host}:{port}")
+            hint = adapters.route_hint(iface) if current_parts == base_parts else ""
+            row_callback(None, None, f"Timeout: WALK incomplete at {host}:{port}." + hint)
     except _SnmpError as exc:
         # SNMPv1 uses noSuchName for the end of the MIB.
         if not (version == 0 and exc.status == 2) and row_callback:

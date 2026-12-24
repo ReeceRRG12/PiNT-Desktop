@@ -14,6 +14,7 @@ import psutil
 from gui import theme
 from gui.arp_tab import ArpTab
 from gui.export_tab import ExportTab
+from gui.ip_tab import IpTab
 from gui.monitor_tab import _find_psutil_iface
 from gui.mdns_tab import MdnsTab
 from gui.port_tab import PortTab
@@ -21,7 +22,7 @@ from gui.portscan_tab import PortScanTab
 from gui.scale_manager import (
     _windows_screen, detect_scale, window_position, window_size)
 from gui.snmp_tab import SnmpTab
-from gui.widgets import redraw_when_shown
+from gui.widgets import redraw_when_shown, toolbar_status
 from pint import PiNTApp
 from session import SessionManager
 
@@ -69,7 +70,7 @@ class PortScanCallbackTests(unittest.TestCase):
             setattr(tab, name, Mock())
         tab._tree.get_children.return_value = []
         tab._root.after.side_effect = lambda delay, callback, *args: callback(*args)
-        tab._progress = {}
+        tab._progress, tab._state = {}, SimpleNamespace(selected_iface="en9")
         tab._host_var = Mock(get=Mock(return_value="192.0.2.10"))
         tab._preset_var = Mock(get=Mock(return_value="Web"))
         tab._timeout_var = Mock(get=Mock(return_value="1"))
@@ -320,10 +321,12 @@ class ButtonRoomTests(unittest.TestCase):
         table = Part(page)
         with patch(f"gui.{module}.ctk") as ctk, patch(f"gui.{module}.widgets") as widgets, patch(
                 f"gui.{module}.tk", create=True), patch("gui.theme.font"), patch.object(
-                ArpTab, "_detect_subnet", return_value="192.0.2.0/24"):
+                ArpTab, "_detect_subnet", return_value="192.0.2.0/24"), patch(
+                "gui.widgets.status_label", Part):
             ctk.CTkFrame = ctk.CTkLabel = ctk.CTkEntry = ctk.CTkOptionMenu = Part
             ctk.CTkScrollableFrame = Part
-            widgets.status_label = widgets.primary_button = widgets.secondary_button = Part
+            widgets.primary_button = widgets.secondary_button = Part
+            widgets.toolbar_status = toolbar_status
             widgets.results_tree.return_value = Mock(), table
             built = tab(page, Mock(), Mock())
         return built, table, order
@@ -339,6 +342,19 @@ class ButtonRoomTests(unittest.TestCase):
                 self.assertLess(order.index(bar), order.index(table))
                 (beside,) = (made for made in order if made.master is bar and made not in below)
                 self.assertLess(max(map(order.index, below)), order.index(beside))
+
+    def test_buttons_get_their_room_before_the_status_which_wraps_beside_them(self):
+        for tab, module, _ in (*self.TABS, (IpTab, "ip_tab", ()), (PortTab, "port_tab", ())):
+            with self.subTest(module):
+                built, _, order = self._build(tab, module)
+                status = getattr(built, "status", None) or built._status
+                *buttons, last = (made for made in order if made.master is status.master)
+                self.assertTrue(buttons)
+                self.assertIs(last, status)
+                status._get_widget_scaling.return_value = 1.25
+                resized = status._bind.call_args.args[2]
+                resized(SimpleNamespace(width=505))
+                status.configure.assert_called_with(wraplength=400)
 
     def test_port_id_buttons_get_their_room_before_the_cards(self):
         tab, _, order = self._build(PortTab, "port_tab")
@@ -379,15 +395,16 @@ class MdnsExportTests(unittest.TestCase):
         tab.status = Mock()
         return tab
 
-    def test_csv_export_preserves_unicode_with_explicit_utf8(self):
+    def test_csv_export_opens_in_excel_with_its_accents(self):
         tab = self._tab()
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "discovery.csv"
             with patch("gui.mdns_tab.filedialog.asksaveasfilename", return_value=str(path)), patch(
                     "gui.mdns_tab.open", wraps=open) as output:
                 tab._export_csv()
-            self.assertEqual(output.call_args.kwargs["encoding"], "utf-8")
-            with path.open(encoding="utf-8", newline="") as saved:
+            self.assertEqual(output.call_args.kwargs["encoding"], "utf-8-sig")
+            self.assertTrue(path.read_bytes().startswith(b"\xef\xbb\xbfDevice Name,"))
+            with path.open(encoding="utf-8-sig", newline="") as saved:
                 rows = list(csv.reader(saved))
         self.assertEqual(rows[1], ["打印机 — Café", "Printer", "192.0.2.1",
                                    "打印机._ipp._tcp.local"])

@@ -102,6 +102,16 @@ class SnapshotTests(unittest.TestCase):
         self.io = self.enterContext(patch.object(psutil, 'net_io_counters',
                                     return_value={'en7': Row(errin=1, bytes_sent=15)}))
         self.enterContext(patch.object(socket, 'if_nametoindex', return_value=7))
+        self.enterContext(patch.object(sys, 'platform', 'darwin'))
+        self.link = self.enterContext(patch('network.platform_info.mac_link_active', return_value=True))
+
+    def test_link_is_recorded_only_as_far_as_it_is_known(self):
+        self.link.return_value = False  # No cable, although psutil says that the port is up.
+        result = path.snapshot('en7')
+        self.assertEqual((result.up, result.speed_mbps, result.duplex, result.addresses), (False, None, None, ()))
+        with patch.object(sys, 'platform', 'win32'):
+            result = path.snapshot('en7')
+            self.assertEqual((result.up, result.speed_mbps, result.duplex), (True, 1000, None))
 
     def test_native_device_and_unavailable_metadata(self):
         result = path.snapshot('en7')
