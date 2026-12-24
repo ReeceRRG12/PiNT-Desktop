@@ -1,6 +1,6 @@
 # PiNT Flow in Desktop
 
-Field guide for **PiNT Desktop 1.9.0**. Open **Diagnose → PiNT Flow**, or press **Command-Shift-F** on macOS or **Ctrl-Shift-F** on Windows. **Speed test** opens first.
+Field guide for **PiNT Desktop 1.9.1**. Open **Diagnose → PiNT Flow**, or press **Command-Shift-F** on macOS or **Ctrl-Shift-F** on Windows. **Speed test** opens first.
 
 ## LAN speed test
 

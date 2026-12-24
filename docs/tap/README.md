@@ -1,6 +1,6 @@
 # PiNT Tap
 
-Field guide for **PiNT Desktop 1.9.0**. Open **Diagnose → PiNT Tap**.
+Field guide for **PiNT Desktop 1.9.1**. Open **Diagnose → PiNT Tap**.
 
 PiNT Tap listens at one switch port on a Dante or AES67 network and answers three questions.
 
@@ -26,14 +26,16 @@ Listening carries on while you use other pages, and a dot marks PiNT Tap in the 
 | Result | What PiNT saw | What to check |
 | --- | --- | --- |
 | Likely multicast fault | Two or more leaders stayed active in one clock domain for longer than an election takes, usually 10 seconds | IGMP snooping and the querier on this VLAN |
-| No clock heard | Dante devices answered, but no clock traffic arrived within 30 seconds | IGMP snooping and the querier on this VLAN |
-| No querier heard | No general query in 2 min 10 s | Set up one querier if IGMP snooping is on. This is normal if snooping is off on every switch. See **Multicast filtering** below |
+| No clock heard | Dante devices answered, but no clock traffic arrived within 30 seconds on their VLAN | IGMP snooping and the querier on this VLAN |
+| No PTPv1 clock heard | Dante devices answered, but the only clock on the same VLAN is PTPv2, which AES67 uses | IGMP snooping and the links between switches, then the sync status in Dante Controller. This is normal if Dante Domain Manager has turned PTPv1 off |
+| No querier heard | No general query in 2 min 10 s on a VLAN with a clock or nearby Dante devices. A querier on another VLAN does not count | Set up one querier if IGMP snooping is on. This is normal if snooping is off on every switch. See **Multicast filtering** below |
 | The querier has stopped | Queries were heard, then went quiet for longer than a switch waits | Whether the querier is still on the network. Multicast can stop within a few minutes |
 | The querier has no address | Queries came only from 0.0.0.0 | Give the querier an IP address on this VLAN |
 | More than one querier | Two addresses both kept sending queries | The lowest address should win and the others should go quiet |
-| Clock traffic has stopped | The leader went quiet and nothing replaced it | Whether the leader is still on the network |
-| The clock leader keeps changing | Leaders started four or more times within five minutes | IGMP snooping, then the links between switches |
+| Clock traffic has stopped | The leader went quiet and nothing replaced it. After five minutes PiNT lets this go if another clock on the VLAN carries on, but PTPv2 never stands in for PTPv1 | Whether the leader is still on the network, and the querier if the result names it |
+| The clock leader keeps changing | Leaders started four or more times within five minutes. Those already active when PiNT started count once | IGMP snooping, then the links between switches |
 | No querier, clock or Dante devices heard | None of them in 2 min 10 s | Whether this port is on the AV VLAN |
+| Dante clock not confirmed | One querier and one steady leader, but Dante devices also answered where no PTPv1 clock was heard. They may be on another VLAN, or in another subnet from this computer | An access port on the same VLAN as the devices, with an address in the same subnet. It can be normal with Dante Domain Manager, or if a gateway relays the names |
 | No fault found at this port | One querier and one steady leader. PiNT waits 30 seconds before saying this | A port on another switch, to rule out a split network |
 
 **AES67.** Dante uses PTPv1 and AES67 uses PTPv2, so one leader of each is normal. PiNT compares leaders only within the same PTP version, domain and VLAN. A boundary clock that repeats the same leader does not count as a second one.
@@ -73,6 +75,7 @@ PiNT does not contact devices one by one, change any settings or use Dante contr
 - PiNT sees one port, not the whole network.
 - Use an access port. On a trunk, some adapters hide the VLAN tags, which can make separate networks look like one.
 - PiNT cannot list who has joined what. A switch with IGMP snooping hides other devices' joins. Without snooping, a device can stay quiet about a group that another has just joined.
+- PiNT remembers up to 64 leaders in one clock domain. If more are active, the other devices show as **Not heard**.
 - PiNT cannot measure clock accuracy.
 - PTPv2 is checked over IPv4 multicast only.
 - Dante names are read from mDNS using service details published by the open-source [netaudio](https://github.com/chris-ritsen/network-audio-controller) project. Devices managed by Dante Domain Manager may not appear.

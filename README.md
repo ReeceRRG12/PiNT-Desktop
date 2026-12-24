@@ -1,7 +1,7 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-1.9.0-blue)
+![Source version](https://img.shields.io/badge/source-1.9.1-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
@@ -16,7 +16,7 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **Auto protocol detection:** works with Cisco (CDP) and all other vendors (LLDP)
 - **Multi-vendor LLDP support:** tested with TP-Link, Ruckus, UniFi and more
 - **Port ID card layout:** Switch, Port, Protocol, Model, IP and VLAN displayed as live info cards. If the switch also sends a port description or ID, it appears beneath the port
-- **Network adapter picker:** detects all interfaces on launch, lets you choose the right one with a recommended highlight; remembers selection for the session
+- **Network adapter picker:** lists your current interfaces each time you open it, with a recommended highlight, and remembers your choice for the session. Scans then stay on that adapter. Choose Auto-detect to let your computer pick the route, for example to reach a host over a VPN
 - **Quick Launch buttons:** once a management IP is found, SSH via macOS Terminal or Windows PuTTY/OpenSSH, optional Telnet clients, and HTTP/HTTPS in your browser
 - **Port Monitor tab:** displays negotiated link speed and duplex; tracks dropped and errored packets since monitoring started for basic cable-test feedback
 - **[PiNT Flow](docs/flow/README.md)** finds advertised Flow servers on the selected adapter and measures LAN upload and download speeds. Choose a limited test for diagnostics or use the separate iPerf3 client and five-minute server.
@@ -110,6 +110,20 @@ The Windows executable is unsigned. Mac builds are ad-hoc signed,
 warnings or launch restrictions may apply. CI builds Windows x64, Apple Silicon
 and Intel packages and runs offline tests. Physical network capture acceptance
 testing and Apple distribution signing/notarisation remain outstanding.
+
+## What's new in 1.9.1
+
+- Read the current adapters, addresses and routes before each scan. ARP Scanner, Port Scanner
+  and SNMP Query now stay on the adapter you chose.
+- Sweep large subnets fully in ARP Scanner, and say if a sweep was cut short.
+- Check each VLAN separately in PiNT Tap, and stop counting a PTPv2 clock as Dante's.
+- Keep the result when you stop an iPerf3 test in the Windows app.
+- Show Down in Monitor for a Mac port with no cable, and read duplex and high speeds from the
+  adapter on Windows.
+- Fix SNMP table presets, Port ID details in PiNT Flow, accents in the mDNS CSV and long
+  messages that hid buttons.
+- Be stricter about which programs and libraries PiNT uses on Windows.
+- See the [release notes](docs/release-notes-1.9.1.md) for every change and what was tested.
 
 ## What's new in 1.9.0
 
@@ -282,6 +296,7 @@ PiNT-Desktop/
 │   ├── tap_packets.py        # IGMP, PTP and Dante packet reading and building
 │   ├── tap_state.py          # PiNT Tap results and fault rules
 │   ├── tap_listener.py       # PiNT Tap capture on the selected adapter
+│   ├── adapters.py           # Current adapters, and sockets on the chosen one
 │   ├── arp_scanner.py        # ARP subnet sweep
 │   ├── port_scanner.py       # TCP connect port scanner
 │   ├── snmp_query.py         # SNMP v1/v2c GET & WALK (raw UDP, no dependencies)
@@ -331,6 +346,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v1.9.1](docs/release-notes-1.9.1.md)** | Fixes from a full review: scans stay on the chosen adapter with its current details; PiNT Tap checks each VLAN separately; iPerf3 stop, Monitor, SNMP preset, mDNS CSV and layout fixes; 75 new tests |
 | **[v1.9.0](docs/release-notes-1.9.0.md)** | PiNT Tap for Dante and AES67 networks: IGMP querier, PTP clock leaders, Dante devices and multicast filtering; blank pages fixed on Mac; window size fixed on Windows; buttons kept in view in small windows; 103 new tests |
 | **[v1.8.7](docs/release-notes-1.8.7.md)** | Port ID, DHCP, CDP, SNMP, Monitor, Port Scanner, mDNS and session fixes; Mac DMG downloads; 25 new regression tests |
 | **[v1.8.6](docs/flow/README.md)** | Flow server discovery, single-screen test setup and separate upload and download results |
@@ -383,6 +399,7 @@ PiNT-Desktop/
 - [x] **v1.8.0** adds iPerf3 testing under Diagnose → PiNT Flow
 - [x] **v1.8.7** fixes nine bugs in port, DHCP, SNMP and scan results, and adds Mac DMG downloads
 - [x] **v1.9.0** adds PiNT Tap for Dante and AES67 networks under Diagnose → PiNT Tap, and fixes blank pages on Mac, the window size on Windows and buttons hidden in small windows
+- [x] **v1.9.1** fixes the faults found in a full review of 1.9.0, mainly in how scans use adapters and how PiNT Tap treats VLANs
 - [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation
 
 ---

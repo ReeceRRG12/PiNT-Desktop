@@ -43,3 +43,14 @@ extract the archive and run `cygport cygwin.cygport all` in the extracted
 directory with the required Cygwin development packages installed.
 [The build script](scripts/build_iperf.py) records the SHA-512 digests of both
 the source and binary archives.
+
+## PyInstaller's launcher on Windows
+
+The Windows executable starts with the launcher from
+[PyInstaller 6.22.3](https://github.com/pyinstaller/pyinstaller/tree/v6.22.3/bootloader).
+It is licensed under the
+[GNU General Public License version 2 or later, with an exception for packaged programs](https://github.com/pyinstaller/pyinstaller/blob/v6.22.3/COPYING.txt).
+From Desktop 1.9.1 (24 December 2026), the Windows build changes one setting in
+it: where it looks for two Microsoft runtime files.
+[scripts/windows_launcher.py](scripts/windows_launcher.py) makes the whole
+change. The Mac apps use the launcher unchanged.

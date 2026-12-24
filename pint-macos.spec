@@ -34,9 +34,9 @@ app = BUNDLE(
     coll, name='PiNT.app', icon='logo.png', bundle_identifier='com.pinetworktools.pint',
     info_plist={
         'CFBundleDisplayName': 'PiNT',
-        'CFBundleShortVersionString': '1.9.0',
-        'CFBundleVersion': '1.9.0',
-        'CFBundleGetInfoString': 'PiNT Desktop 1.9.0',
+        'CFBundleShortVersionString': '1.9.1',
+        'CFBundleVersion': '1.9.1',
+        'CFBundleGetInfoString': 'PiNT Desktop 1.9.1',
         'NSBonjourServices': ['_pint-flow._tcp'],
         'NSHighResolutionCapable': True,
         'NSLocalNetworkUsageDescription':
