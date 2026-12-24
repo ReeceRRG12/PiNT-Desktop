@@ -20,76 +20,54 @@ class ArpTab:
         self._build(parent)
 
     def _build(self, parent):
-        widgets.description(
-            parent,
-            "Sends ARP requests across the local subnet to discover all active devices.\n\n"
-            "Results show each device's IP address, MAC address, and hostname (if resolvable).")
+        widgets.description(parent, "Asks every address on the local subnet who is there, then lists each "
+                                    "device's IP address, MAC address and hostname.")
+
+        # ── What to scan ──────────────────────────────────────────────────────
+        opts = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
+        opts.pack(fill="x", padx=theme.EDGE, pady=(0, 14))
+        # Filled in each time the page is shown, because the adapter's address can change.
+        self._detected_subnet = ""
+        self._subnet_var = tk.StringVar()
+        widgets.field(opts, "Subnet", widgets.entry, textvariable=self._subnet_var, width=210)
+        self._timeout_var = tk.StringVar(value="3")
+        widgets.field(opts, "Timeout (s)", widgets.entry, textvariable=self._timeout_var, width=90)
 
         # ── Toolbar ───────────────────────────────────────────────────────────
         top = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        top.pack(fill="x", padx=10, pady=(0, 2))
+        top.pack(fill="x", padx=theme.EDGE)
 
         self._scan_btn = widgets.primary_button(top, "Scan", self._start_scan)
         self._scan_btn.pack(side="right")
 
         self._status = widgets.toolbar_status(top, "Press Scan to discover devices on the subnet")
 
-        # ── Subnet field ──────────────────────────────────────────────────────
-        opts = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        opts.pack(fill="x", padx=10, pady=(0, 4))
+        self._progress = widgets.scan_progressbar(parent, fill="x", padx=theme.EDGE, pady=(12, 14))
 
-        ctk.CTkLabel(opts, text="Subnet:",
-                     fg_color="transparent", text_color=theme.FG_DIM,
-                     font=theme.font(10)).pack(side="left")
-
-        # Filled in each time the page is shown, because the adapter's address can change.
-        self._detected_subnet = ""
-        self._subnet_var = tk.StringVar()
-        ctk.CTkEntry(opts,
-                     textvariable=self._subnet_var,
-                     fg_color=theme.PANEL, text_color=theme.FG,
-                     border_color=theme.DIVIDER, border_width=1,
-                     font=theme.font(10), width=180).pack(side="left", padx=(5, 12))
-
-        ctk.CTkLabel(opts, text="Timeout (s):",
-                     fg_color="transparent", text_color=theme.FG_DIM,
-                     font=theme.font(10)).pack(side="left")
-
-        self._timeout_var = tk.StringVar(value="3")
-        ctk.CTkEntry(opts,
-                     textvariable=self._timeout_var,
-                     fg_color=theme.PANEL, text_color=theme.FG,
-                     border_color=theme.DIVIDER, border_width=1,
-                     font=theme.font(10), width=50).pack(side="left", padx=5)
-
-        # ── Progress bar ──────────────────────────────────────────────────────
-        self._progress = widgets.scan_progressbar(
-            parent, fill="x", padx=10, pady=(0, 4))
-
-        # ── Results tree ──────────────────────────────────────────────────────
+        # ── Results ───────────────────────────────────────────────────────────
         self._tree, tree_frame = widgets.results_tree(parent, [
-            ("ip",       "IP Address",  130),
-            ("mac",      "MAC Address", 160),
-            ("hostname", "Hostname",    260),
-        ])
-        tree_frame.pack(fill="both", expand=True, padx=10, pady=(0, 5))
+            ("ip",       "IP address",  170),
+            ("mac",      "MAC address", 200),
+            ("hostname", "Hostname",    320),
+        ], "Devices appear here after a scan")
+        tree_frame.pack(fill="both", expand=True, padx=theme.EDGE)
 
         # ── Bottom bar ────────────────────────────────────────────────────────
         bottom = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        bottom.pack(side="bottom", before=tree_frame, fill="x", padx=10, pady=(0, 5))
+        bottom.pack(side="bottom", before=tree_frame, fill="x", padx=theme.EDGE, pady=(12, 0))
 
         self._detail = ctk.CTkLabel(
             bottom, text="",
             fg_color="transparent", text_color=theme.FG_DIM,
-            font=theme.font(9), anchor="w")
+            font=theme.font(12), anchor="w")
+
+        self._export_btn = widgets.secondary_button(
+            bottom, "Export XLSX", self._export, width=108, state="disabled")
+        self._export_btn.pack(side="right", padx=(10, 0))
 
         self._copy_btn = widgets.secondary_button(
             bottom, "Copy", self._copy, state="disabled")
-        self._copy_btn.pack(side="right", padx=(5, 0))
-
-        self._export_btn = widgets.secondary_button(
-            bottom, "Export XLSX", self._export, width=90, state="disabled")
-        self._export_btn.pack(side="right", padx=(5, 0))
+        self._copy_btn.pack(side="right", padx=(10, 0))
         # Packed last, so a long detail is cut short instead of pushing the buttons out.
         self._detail.pack(side="left", fill="x", expand=True)
 
@@ -137,7 +115,7 @@ class ArpTab:
         seconds = ipaddress.IPv4Network(network).num_addresses // arp_scanner.RATE + timeout
         wait = f" This takes at least {seconds} seconds." if seconds > 10 else ""
         self._status.configure(
-            text=f"Scanning {network}...{wait}", text_color=theme.WARNING)
+            text=f"Scanning {network}...{wait}", text_color=theme.ACCENT)
         for row in self._tree.get_children():
             self._tree.delete(row)
         self._results = []
@@ -163,7 +141,7 @@ class ArpTab:
 
     def _scan_error(self, message):
         self._progress.stop()
-        self._status.configure(text="Scan failed — see details below", text_color=theme.ERROR)
+        self._status.configure(text="Scan failed. See the details below.", text_color=theme.ERROR)
         self._detail.configure(text=message)
         self._scan_btn.configure(state="normal")
 
@@ -175,8 +153,9 @@ class ArpTab:
                                values=(d["ip"], d["mac"], d["hostname"]))
         count = len(results)
         self._status.configure(
-            text=f"✅ Found {count} device{'s' if count != 1 else ''}",
-            text_color=theme.SUCCESS if count > 0 else theme.ERROR)
+            text=f"Found {count} device{'s' if count != 1 else ''}",
+            text_color=theme.SUCCESS if count > 0 else theme.WARNING)
+        self._tree.say("No device answered")
         if warning:
             self._status.configure(
                 text=f"Found {count} device{'s' if count != 1 else ''}. Search incomplete.",
@@ -196,7 +175,7 @@ class ArpTab:
         if sel:
             vals = self._tree.item(sel[0], "values")
             if vals:
-                self._detail.configure(text=f"  {vals[0]}  |  {vals[1]}")
+                self._detail.configure(text=f"{vals[0]}   {vals[1]}   {vals[2]}")
 
     def _copy(self):
         if not self._results:
@@ -204,7 +183,7 @@ class ArpTab:
         lines = ["IP Address\tMAC Address\tHostname"]
         for d in self._results:
             lines.append(f"{d['ip']}\t{d['mac']}\t{d['hostname']}")
-        widgets.copy_to_clipboard(self._root, "\n".join(lines), self._status)
+        widgets.copy_to_clipboard(self._root, "\n".join(lines))
 
     def _export(self):
         if not self._results:
@@ -229,8 +208,8 @@ class ArpTab:
             from exporter import export_arp_xlsx
             export_arp_xlsx(self._results, filepath)
             self._status.configure(
-                text=f"✅ Saved {os.path.basename(filepath)}",
+                text=f"Saved {os.path.basename(filepath)}",
                 text_color=theme.SUCCESS)
         except Exception as e:
             self._status.configure(
-                text=f"❌ Export failed: {e}", text_color=theme.ERROR)
+                text=f"Export failed: {e}", text_color=theme.ERROR)

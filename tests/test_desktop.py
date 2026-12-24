@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from app_settings import AppSettings
-from gui import desktop
+from gui import desktop, motion, native
 from gui.desktop import launch_terminal, management_address
 from gui.settings_tab import SettingsTab
 from network.scanner import scan
@@ -55,6 +55,32 @@ class SettingsTests(unittest.TestCase):
                 tab._updates_var = Mock(get=Mock(return_value=enabled))
                 tab._apply()
                 self.assertIs(AppSettings(path).check_updates_on_startup, enabled)
+
+    def test_animations_follow_the_computer_until_a_choice_is_made(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            settings = AppSettings(path)
+            settings.save()
+            self.assertNotIn("animations", json.loads(path.read_text()))
+            self.assertIsNone(AppSettings(path).animations)
+            tab = SettingsTab.__new__(SettingsTab)
+            tab._state, tab._apply = SimpleNamespace(settings=settings), settings.save
+            self.addCleanup(motion.allow, motion.allowed())
+            for chosen in (False, True):
+                tab._motion_var = Mock(get=Mock(return_value=chosen))
+                tab._set_motion()
+                self.assertIs(AppSettings(path).animations, chosen)
+                self.assertIs(motion.allowed(), chosen)
+            for value in (1, "false", None, []):
+                path.write_text(json.dumps({"animations": value}))
+                self.assertIsNone(AppSettings(path).animations)
+
+    def test_the_computers_own_choice_never_stops_pint_from_starting(self):
+        for platform in ("win32", "darwin", "linux"):
+            with patch("gui.native.sys.platform", platform), patch("gui.native.ctypes.CDLL", side_effect=OSError), \
+                    patch("gui.native.ctypes.WinDLL", side_effect=OSError, create=True):
+                self.assertIs(native.animations_wanted(), True)
+                native.blend_title_bar(Mock(), "#0B111C")
 
     def test_startup_check_requires_explicit_boolean_opt_in(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -70,7 +70,7 @@ def _sweep(targets, iface, timeout):
     snap = snapshot(adapter.network_name)
     if not snap.mac or snap.up is False:
         raise AdapterError("This adapter has no Ethernet link. Connect it, or choose another adapter.")
-    mac = bytes.fromhex(snap.mac)
+    mac = bytes.fromhex(adapters.own_mac(snap.name, snap.mac))
     # Some devices ignore a sender outside their own network. With no address, ask as a probe does.
     own = adapters.networks(snap.name)
     source = next((item.ip for item in own if item.network.overlaps(targets)),

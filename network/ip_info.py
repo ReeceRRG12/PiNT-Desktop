@@ -33,22 +33,17 @@ DHCP_OPTIONS = {
     252: ("WPAD (Proxy)",        "notable"),
 }
 
-FLAG_COLOURS = {
-    "standard": "#00ff88",   # green
-    "notable":  "#ffaa00",   # amber
-    "unknown":  "#ff4757",   # red
-}
-
 
 # ── Native adapter configuration ─────────────────────────────────────────────
 
 def get_ip_config(iface=None):
     """Read IP/DHCP metadata for exactly the adapter used by the scanners."""
-    from network.platform_info import get_platform_ip_config
+    from network.platform_info import get_platform_ip_config, real_mac
 
     adapter = adapters.find(iface)
-    result = get_platform_ip_config(adapter.network_name, adapter.ip, adapter.mac)
-    result["interface"] = adapter.network_name
+    name = adapter.network_name
+    result = get_platform_ip_config(name, adapter.ip, real_mac(name, adapter.mac))
+    result["interface"] = name
     return result
 
 
@@ -66,7 +61,7 @@ def get_dhcp_options(timeout=10, iface=None):
     try:
         iface = iface or adapters.find(None)
         my_ip  = get_if_addr(iface)
-        my_mac = get_if_hwaddr(iface)
+        my_mac = adapters.own_mac(getattr(iface, "network_name", iface), get_if_hwaddr(iface))
 
         if not my_ip or my_ip == "0.0.0.0":
             raise AdapterError("the adapter has no IPv4 address")
@@ -74,10 +69,10 @@ def get_dhcp_options(timeout=10, iface=None):
         # Build a DHCP INFORM — tells the server we already have an IP,
         # please just send us the options
         xid = secrets.randbits(32)
-        mac_bytes = bytes.fromhex(my_mac.replace(":", "").replace("-", ""))
+        mac_bytes = bytes.fromhex(my_mac)
 
         dhcp_inform = (
-            Ether(dst="ff:ff:ff:ff:ff:ff", src=my_mac) /
+            Ether(dst="ff:ff:ff:ff:ff:ff", src=mac_bytes.hex(":")) /
             IP(src=my_ip, dst="255.255.255.255") /
             UDP(sport=68, dport=67) /
             BOOTP(

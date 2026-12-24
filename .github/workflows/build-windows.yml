@@ -14,10 +14,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           architecture: x64
@@ -78,7 +78,7 @@ jobs:
           ) -DestinationPath 'dist/PiNT-Desktop-engine-notices.zip'
 
       - name: Upload companion files for distribution alongside the EXE
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pint-windows-engine-source
           path: |
@@ -88,7 +88,7 @@ jobs:
           retention-days: 30
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pint-windows-x64
           path: dist/pint.exe

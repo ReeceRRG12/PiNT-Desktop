@@ -150,6 +150,23 @@ class WindowsLink:
             self._busy.release()
 
 
+_HIDDEN = "020000000000"
+
+
+def real_mac(name, stated):
+    """Return an adapter's hardware address, or nothing if macOS keeps it from PiNT.
+
+    macOS 27 shows some programs the same made-up address for every adapter. Its network settings
+    still give the one built into a wired card. Wi-Fi may be using a private address instead.
+    """
+    if sys.platform != "darwin" or _mac(stated) != _HIDDEN:
+        return stated
+    try:
+        return _MacStore().card(name)
+    except Exception:
+        return ""
+
+
 def mac_link_active(name):
     """Whether macOS sees a link on this port. None means it has no such thing, like a tunnel."""
     return _MacStore().get(f"State:/Network/Interface/{name}/Link").get("Active")
@@ -220,12 +237,18 @@ class _MacStore:
             (self.cf, "CFDataGetLength", [pointer], ctypes.c_long),
             (self.cf, "CFDataGetBytePtr", [pointer], pointer),
             (self.cf, "CFRelease", [pointer], None),
+            (self.cf, "CFArrayGetCount", [pointer], ctypes.c_long),
+            (self.cf, "CFArrayGetValueAtIndex", [pointer, ctypes.c_long], pointer),
             (self.sc, "SCDynamicStoreCopyValue", [pointer, pointer], pointer),
             (self.sc, "SCDynamicStoreCopyKeyList", [pointer, pointer], pointer),
             (self.sc, "SCDynamicStoreCopyDHCPInfo", [pointer, pointer], pointer),
             (self.sc, "DHCPInfoGetOptionData", [pointer, ctypes.c_uint8], pointer),
             (self.sc, "DHCPInfoGetLeaseStartTime", [pointer], pointer),
             (self.sc, "DHCPInfoGetLeaseExpirationTime", [pointer], pointer),
+            (self.sc, "SCNetworkInterfaceCopyAll", [], pointer),
+            (self.sc, "SCNetworkInterfaceGetBSDName", [pointer], pointer),
+            (self.sc, "SCNetworkInterfaceGetInterfaceType", [pointer], pointer),
+            (self.sc, "SCNetworkInterfaceGetHardwareAddressString", [pointer], pointer),
         ]
         for library, name, args, result in signatures:
             function = getattr(library, name)
@@ -265,6 +288,22 @@ class _MacStore:
 
     def keys(self, pattern):
         return self._read(self.sc.SCDynamicStoreCopyKeyList, pattern) or []
+
+    def card(self, name):
+        """The hardware address built into a wired adapter, or nothing."""
+        every = self.sc.SCNetworkInterfaceCopyAll()
+        if not every:
+            return ""
+        try:
+            for index in range(self.cf.CFArrayGetCount(every)):
+                one = self.cf.CFArrayGetValueAtIndex(every, index)
+                found, kind = (self._decode(read(one)) for read in (
+                    self.sc.SCNetworkInterfaceGetBSDName, self.sc.SCNetworkInterfaceGetInterfaceType))
+                if found == name and kind == "Ethernet":
+                    return self._decode(self.sc.SCNetworkInterfaceGetHardwareAddressString(one)) or ""
+            return ""
+        finally:
+            self.cf.CFRelease(every)
 
     def dhcp(self, service):
         info = self._copy(self.sc.SCDynamicStoreCopyDHCPInfo, service)

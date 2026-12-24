@@ -7,7 +7,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy
 a = Analysis(
     ['pint.py'],
     pathex=[], binaries=[('build/engine/iperf3', 'engine')],
-    datas=[('logo.png', '.'), ('PiNT_InAppLogo.png', '.'), ('icons', 'icons'),
+    datas=[('logo.png', '.'), ('PiNT_InAppLogo.png', '.'),
            ('LICENSE', '.'), ('THIRD_PARTY.md', '.'),
            ('build/engine/IPERF3-LICENSE.txt', 'engine'),
            ('network/flow_contract/run-v1.schema.json', 'network/flow_contract'),
@@ -34,9 +34,9 @@ app = BUNDLE(
     coll, name='PiNT.app', icon='logo.png', bundle_identifier='com.pinetworktools.pint',
     info_plist={
         'CFBundleDisplayName': 'PiNT',
-        'CFBundleShortVersionString': '1.9.1',
-        'CFBundleVersion': '1.9.1',
-        'CFBundleGetInfoString': 'PiNT Desktop 1.9.1',
+        'CFBundleShortVersionString': '2.0.0',
+        'CFBundleVersion': '2.0.0',
+        'CFBundleGetInfoString': 'PiNT Desktop 2.0.0',
         'NSBonjourServices': ['_pint-flow._tcp'],
         'NSHighResolutionCapable': True,
         'NSLocalNetworkUsageDescription':

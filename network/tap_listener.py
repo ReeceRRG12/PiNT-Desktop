@@ -1,10 +1,11 @@
-"""Capture for PiNT Tap. One explicit start listens on one adapter until stopped.
+"""Capture for PiNT Tap. One explicit start listens on one adapter until it ends or is stopped.
 
 PiNT sends its own IGMP joins through the capture socket instead of asking the
 operating system to join. A normal join ends with a leave, and a switch with fast
 leave can answer that by cutting the clock to another device on the same port,
-such as a daisy-chained amplifier. PiNT never leaves the PTP groups. The switch
-forgets this port a few minutes after the reports stop.
+such as a daisy-chained amplifier. PiNT never leaves the PTP groups, or those that
+carry stream announcements. The switch forgets this port a few minutes after the
+reports stop.
 """
 
 from dataclasses import dataclass
@@ -46,37 +47,36 @@ def find_link(name):
     network = next((IPv4Network(f"{address}/{row.netmask}", strict=False)
                     for rows in psutil.net_if_addrs().values() for row in rows
                     if row.family == socket.AF_INET and row.address == address and row.netmask), None)
-    return Link(name, snap.mac, address, network)
+    return Link(name, adapters.own_mac(name, snap.mac), address, network)
 
 
-class Listener:
+class Worker:
+    """One run on its own thread and adapter. It ends by itself, or when it is stopped."""
+
+    filter = ""
+
     def __init__(self, iface):
-        self._iface = iface
-        self._lock, self._stop, self._nudge = Lock(), Event(), Event()
-        self._state = self._ended = None
-        self.link = None
-        self.message = ""  # Why listening ended, unless the user stopped it.
+        self._iface, self._adapter, self._thread = iface, None, None
+        self._lock, self._stop = Lock(), Event()
+        self._ended = self.link = None
+        self.message = ""  # Why it ended, unless the user stopped it.
 
     def start(self):
-        Thread(target=self._run, name="PiNT Tap", daemon=True).start()
+        self._thread = Thread(target=self._run, name="PiNT Tap", daemon=True)
+        self._thread.start()
 
     def stop(self):
         self._finish("")
         self._stop.set()
 
-    def nudge(self):
-        self._nudge.set()
+    def wait(self, seconds):
+        """Give a stopped run time to say goodbye to the network."""
+        if self._thread:
+            self._thread.join(seconds)
 
     @property
     def running(self):
         return self._ended is None
-
-    def view(self):
-        """The current picture, or the last one once listening has ended."""
-        with self._lock:
-            if self._state is None:
-                return None
-            return self._state.view(monotonic() if self._ended is None else self._ended)
 
     def _finish(self, message):
         with self._lock:
@@ -86,8 +86,9 @@ class Listener:
     def _run(self):
         sock = None
         try:
-            link, sock = self._open()
-            self._listen(link, sock)
+            self.link, sock = self._open()
+            if not self._stop.is_set():  # Stopped while the adapter was opening.
+                self._work(self.link, sock)
         except Exception as exc:
             self._finish(capture_error_message(exc))
         finally:
@@ -95,22 +96,47 @@ class Listener:
                 sock.close()
 
     def _open(self):
+        adapter = self._adapter = adapters.find(self._iface)
+        return find_link(adapter.network_name), adapters.open_ethernet(adapter, self.filter)
+
+    def _shorten(self, sock, size):
+        adapters.shorten(sock, self._adapter, self.filter, size)
+
+
+class Listener(Worker):
+    """Hear the querier, clocks, Dante devices and announced streams until stopped."""
+
+    filter = packets.FILTER
+
+    def __init__(self, iface):
+        super().__init__(iface)
+        self._nudge, self._state = Event(), None
+
+    def nudge(self):
+        self._nudge.set()
+
+    def view(self):
+        """The current picture, or the last one once listening has ended."""
+        with self._lock:
+            if self._state is None:
+                return None
+            return self._state.view(monotonic() if self._ended is None else self._ended)
+
+    def _open(self):
         import zeroconf  # noqa: F401  Load it now, not while the window waits for a reply.
 
-        adapter = adapters.find(self._iface)
-        return find_link(adapter.network_name), adapters.open_ethernet(adapter, packets.FILTER)
+        return super()._open()
 
-    def _listen(self, link, sock):
-        if self._stop.is_set():  # Stopped while the adapter was opening.
-            return
+    def _work(self, link, sock):
         now = monotonic()
         state = TapState(now, link.network, link.mac)
         with self._lock:
-            self.link, self._state = link, state
+            self._state = state
         join_at = ask_at = now
         check_at, missed = now + 2, 0
-        joined, gap, steps = False, 1, []
-        report = [packets.join(link.mac, link.address, group) for group in packets.PTP_GROUPS]
+        joined, gap, steps, dropped = False, 1, [], 0
+        report = [packets.join(link.mac, link.address, group)
+                  for group in packets.PTP_GROUPS + packets.SAP_GROUPS]
 
         while not self._stop.is_set():
             now = monotonic()
@@ -140,19 +166,22 @@ class Listener:
                     adapters.send(sock, *frames)
 
             for ready in sock.select([sock], 0.2):
-                frame = adapters.read(ready)
-                if not frame:
+                heard, before = False, dropped
+                dropped = adapters.missed(sock) or 0
+                if dropped > before:
+                    state.deaf(now)
+                for frame, _, captured in adapters.frames(ready):
+                    heard, event = True, packets.parse(frame)
+                    if event is None:
+                        continue
+                    with self._lock:
+                        if self._ended is None:
+                            state.add(event, monotonic(), captured)
+                    if isinstance(event, packets.Query) and event.group == packets.ANY:
+                        # Members answer each general query, or the switch drops them.
+                        join_at = min(join_at, now + random.uniform(0.5, 3))
+                if not heard:
                     self._stop.wait(0.02)
-                    continue
-                event = packets.parse(frame)
-                if event is None:
-                    continue
-                with self._lock:
-                    if self._ended is None:
-                        state.add(event, monotonic())
-                if isinstance(event, packets.Query) and event.group == packets.ANY:
-                    # Members answer each general query, or the switch drops them.
-                    join_at = min(join_at, now + random.uniform(0.5, 3))
 
     def _plan_nudge(self, link, state, now):
         """Join and leave a spare group, which should make the querier check that group.

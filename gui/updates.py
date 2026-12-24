@@ -8,7 +8,7 @@ from tkinter import filedialog
 
 import customtkinter as ctk
 
-from gui import theme, widgets
+from gui import native, theme, widgets
 import updater
 
 
@@ -103,33 +103,33 @@ class UpdateControl:
         window.protocol("WM_DELETE_WINDOW", self._close)
         window.bind("<Escape>", lambda event: self._close())
         window.bind("<Destroy>", self._on_destroy, add="+")
-        window.geometry("520x430")
-        window.minsize(440, 360)
+        widgets.open_over(window, self._root, 580, 500)
+        window.minsize(500, 400)
 
         self._heading = ctk.CTkLabel(window, text=f"PiNT {release.version} is available",
-                                     text_color=theme.FG, font=theme.font(21, "bold"))
-        self._heading.pack(anchor="w", padx=22, pady=(18, 2))
-        ctk.CTkLabel(window, text=f"Installed version {updater.APP_VERSION}     •     "
-                     f"{release.filename}     •     {release.size / 1_000_000:.1f} MB",
-                     font=theme.font(12), text_color=theme.FG_DIM).pack(anchor="w", padx=22)
+                                     text_color=theme.FG, font=theme.font(22, "bold"), height=30)
+        self._heading.pack(anchor="w", padx=24, pady=(20, 4))
+        ctk.CTkLabel(window, text=f"You have {updater.APP_VERSION}.  "
+                     f"{release.filename}, {release.size / 1_000_000:.1f} MB",
+                     font=theme.font(13), text_color=theme.FG_DIM, height=22).pack(anchor="w", padx=24)
 
         actions = ctk.CTkFrame(window, fg_color="transparent")
-        actions.pack(side="bottom", fill="x", padx=22, pady=(8, 18))
+        actions.pack(side="bottom", fill="x", padx=24, pady=(10, 20))
         self._download = widgets.primary_button(actions, "Download update…", self._choose_folder, width=162)
         self._download.pack(side="right")
         self._later = widgets.secondary_button(actions, "Not now", self._close, width=132)
         self._later.pack(side="right", padx=(0, 10))
-        self._info = ctk.CTkLabel(window, font=theme.font(12), text_color=theme.FG_DIM,
+        self._info = ctk.CTkLabel(window, font=theme.font(13), text_color=theme.FG_DIM,
                                   text="Choose a folder to save the update. Installation is manual.",
-                                  wraplength=390, justify="left", anchor="w", height=38)
-        self._info.pack(side="bottom", fill="x", padx=22, pady=(6, 0))
+                                  wraplength=440, justify="left", anchor="w", height=40)
+        self._info.pack(side="bottom", fill="x", padx=24, pady=(6, 0))
         self._bar = ctk.CTkProgressBar(window, progress_color=theme.ACCENT,
-                                       fg_color=theme.DIVIDER, height=5)
-        self._notes = ctk.CTkTextbox(window, fg_color=theme.PANEL, text_color=theme.FG,
-                                     font=theme.font(13), wrap="word", padx=12, pady=10)
-        self._notes.pack(fill="both", expand=True, padx=22, pady=(10, 8))
+                                       fg_color=theme.DIVIDER, height=4, border_width=0)
+        self._notes = widgets.TextArea(window, padx=12, pady=10)
+        self._notes.pack(fill="both", expand=True, padx=24, pady=(14, 8))
         self._set_notes(release.notes or "No release notes were provided.")
         window.lift()
+        native.blend_title_bar(window, theme.BG)
 
     def _set_notes(self, text):
         self._notes.configure(state="normal")
@@ -150,7 +150,7 @@ class UpdateControl:
         self._later.configure(text="Cancel download")
         self._info.configure(text="Downloading from GitHub and checking SHA-256…", text_color=theme.FG_DIM)
         self._bar.set(0)
-        self._bar.pack(side="bottom", fill="x", padx=22, before=self._notes)
+        self._bar.pack(side="bottom", fill="x", padx=24, before=self._notes)
         self._cancel = threading.Event()
         events = SimpleQueue()
         task = partial(updater.download_update, self._release, Path(folder), self._cancel, events.put)

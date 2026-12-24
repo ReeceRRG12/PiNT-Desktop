@@ -1,9 +1,11 @@
+from datetime import datetime
 import sys
 import threading
 import socket
 
 import customtkinter as ctk
 from gui import theme, widgets
+from gui.history import LEVELS, History
 from network import adapters
 from network.flow_path import snapshot
 from network.platform_info import WindowsLink, link_state
@@ -100,10 +102,9 @@ def _get_counters(psutil_iface):
 
 class MonitorTab:
     """
-    Port Monitor tab — shows negotiated link speed and duplex, and tracks
-    dropped/errored packets since monitoring started.  Useful as a basic
-    cable-test: drops or half-duplex negotiation often point to a bad cable
-    or a mis-configured switch port.
+    Port Monitor: the link's speed and duplex, and packets dropped or damaged since it started.
+    Useful as a basic cable test, because drops or half duplex often mean a bad cable or a
+    wrongly configured switch port.
     """
 
     def __init__(self, parent, root, app_state):
@@ -119,105 +120,61 @@ class MonitorTab:
     # ── Build UI ──────────────────────────────────────────────────────────────
 
     def _build(self, parent):
-        widgets.description(
-            parent,
-            "Monitors your network interface for link speed, duplex negotiation "
-            "and packet drops.\n\n"
-            "Useful as a basic cable test — drops or half-duplex negotiation "
-            "often indicate a cable or switch port problem.")
+        widgets.description(parent, "Watches the link's speed, duplex and packet errors. Leave it running while you "
+                                    "move a cable: drops, errors or half duplex point to the cable or the port.")
 
-        # ── Link info panel ───────────────────────────────────────────────────
-        link_frame = ctk.CTkFrame(parent, fg_color=theme.PANEL, corner_radius=8)
-        link_frame.pack(fill="x", padx=40, pady=(0, 10))
-
-        ctk.CTkLabel(link_frame, text="Link Status",
-                     fg_color=theme.DIVIDER, text_color=theme.ACCENT,
-                     font=theme.font(11, "bold"),
-                     corner_radius=0, anchor="center").pack(fill="x", padx=0, pady=0, ipady=8)
-
-        self._link_status_dot = ctk.CTkLabel(link_frame, text="●  —",
-                                              fg_color="transparent",
-                                              text_color=theme.FG_HINT,
-                                              font=theme.font(13))
-        self._link_status_dot.pack(pady=(8, 4))
-
-        info_row = ctk.CTkFrame(link_frame, fg_color="transparent", corner_radius=0)
-        info_row.pack(pady=(0, 14))
-
-        self._speed_val  = self._stat_cell(info_row, "Speed",   "—")
-        self._duplex_val = self._stat_cell(info_row, "Duplex",  "—")
-        self._iface_val  = self._stat_cell(info_row, "Adapter", "—")
-
-        # ── Drop/error counter panel ──────────────────────────────────────────
-        drop_frame = ctk.CTkFrame(parent, fg_color=theme.PANEL, corner_radius=8)
-        drop_frame.pack(fill="x", padx=40, pady=(0, 10))
-
-        ctk.CTkLabel(drop_frame,
-                     text="Packet Drops & Errors  (since monitor started)",
-                     fg_color=theme.DIVIDER, text_color=theme.ACCENT,
-                     font=theme.font(11, "bold"),
-                     corner_radius=0, anchor="center").pack(fill="x", padx=0, pady=0, ipady=8)
-
-        counter_row = ctk.CTkFrame(drop_frame, fg_color="transparent", corner_radius=0)
-        counter_row.pack(pady=14)
-
-        self._dropin_val  = self._counter_cell(counter_row, "RX Drops")
-        self._dropout_val = self._counter_cell(counter_row, "TX Drops")
-        self._errin_val   = self._counter_cell(counter_row, "RX Errors")
-        self._errout_val  = self._counter_cell(counter_row, "TX Errors")
-
-        # ── Status / buttons ──────────────────────────────────────────────────
-        # Status font is 11 here (not the toolbar-standard 10), so built inline.
-        self._status = ctk.CTkLabel(parent,
-                                    text="Press Start Monitor to begin",
-                                    fg_color="transparent", text_color=theme.FG_DIM,
-                                    font=theme.font(11))
-        self._status.pack(pady=(0, 6))
-
-        btn_frame = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        btn_frame.pack()
-
-        self._start_btn = widgets.primary_button(
-            btn_frame, "Start Monitor", self._start,
-            width=140, font=theme.font(11, "bold"))
-        self._start_btn.pack(side="left", padx=5)
-
+        top = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
+        top.pack(fill="x", padx=theme.EDGE)
+        self._start_btn = widgets.primary_button(top, "Start monitor", self._start, width=130)
+        self._start_btn.pack(side="right")
         self._stop_btn = widgets.secondary_button(
-            btn_frame, "Stop", self._stop,
-            width=80, font=theme.font(11),
-            text_color=theme.ERROR, state="disabled")
-        self._stop_btn.pack(side="left", padx=5)
-
+            top, "Stop", self._stop, text_color=theme.ERROR, state="disabled")
+        self._stop_btn.pack(side="right", padx=(0, 10))
         self._reset_btn = widgets.secondary_button(
-            btn_frame, "Reset Counters", self._reset_counters,
-            width=130, font=theme.font(10), state="disabled")
-        self._reset_btn.pack(side="left", padx=5)
+            top, "Reset counters", self._reset_counters, width=124, state="disabled")
+        self._reset_btn.pack(side="right", padx=(0, 10))
+        self._status = widgets.toolbar_status(top, "Press Start monitor to begin")
 
-    def _stat_cell(self, parent, label, initial):
-        """Return the value CTkLabel for a two-line (label / value) stat cell."""
-        cell = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        cell.pack(side="left", padx=20)
-        ctk.CTkLabel(cell, text=label,
-                     fg_color="transparent", text_color=theme.FG_HINT,
-                     font=theme.font(11)).pack(anchor="w")
-        val = ctk.CTkLabel(cell, text=initial,
-                           fg_color="transparent", text_color=theme.FG,
-                           font=theme.font(13, "bold"))
-        val.pack(anchor="w")
-        return val
+        self._progress = widgets.scan_progressbar(parent, fill="x", padx=theme.EDGE, pady=(12, 14))
 
-    def _counter_cell(self, parent, label):
-        """Return the value CTkLabel for a drop/error counter cell."""
-        cell = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        cell.pack(side="left", padx=24)
-        ctk.CTkLabel(cell, text=label,
-                     fg_color="transparent", text_color=theme.FG_HINT,
-                     font=theme.font(11)).pack(anchor="w")
-        val = ctk.CTkLabel(cell, text="0",
-                           fg_color="transparent", text_color=theme.SUCCESS,
-                           font=theme.font(18, "bold"))
-        val.pack(anchor="w")
-        return val
+        link = self._row_of_cards(parent, ("Link", "—"), ("Speed", "—"), ("Duplex", "—"), ("Adapter", "—"))
+        self._link_status_dot, self._speed_val, self._duplex_val, self._iface_val = link
+        counters = self._row_of_cards(parent, *((name, "0") for name in (
+            "Receive drops", "Transmit drops", "Receive errors", "Transmit errors")))
+        self._dropin_val, self._dropout_val, self._errin_val, self._errout_val = counters
+
+        card = widgets.card(parent)
+        card.pack(fill="x", padx=theme.EDGE, pady=(5, 0))
+        title = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
+        title.pack(fill="x", padx=18, pady=(14, 8))
+        ctk.CTkLabel(title, text="Link history", text_color=theme.FG_DIM, font=theme.font(12), height=20).pack(
+            side="left")
+        self._events = ctk.CTkLabel(title, text="", text_color=theme.FG_DIM, font=theme.font(12), height=20)
+        self._events.pack(side="right")
+        self._history = History(card)
+        self._history.pack(fill="x", padx=18, pady=(0, 10))
+        legend = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
+        legend.pack(fill="x", padx=14, pady=(0, 12))
+        for level, meaning in (("good", "Clean"), ("warn", "Drops or errors"), ("bad", "Link down")):
+            ctk.CTkLabel(legend, text="●", text_color=LEVELS[level][0], font=theme.font(12), width=20,
+                         height=18).pack(side="left")
+            ctk.CTkLabel(legend, text=meaning, text_color=theme.FG_DIM, font=theme.font(12), height=18).pack(
+                side="left", padx=(0, 16))
+
+    def _row_of_cards(self, parent, *names):
+        """Return the value label of each card."""
+        row, values = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0), []
+        row.pack(fill="x", padx=theme.EDGE - 5, pady=(0, 5))
+        for column, (name, value) in enumerate(names):
+            row.grid_columnconfigure(column, weight=1, uniform="card")
+            card = widgets.card(row)
+            card.grid(row=0, column=column, sticky="nsew", padx=5, pady=5)
+            ctk.CTkLabel(card, text=name, text_color=theme.FG_DIM, font=theme.font(12), height=20,
+                         anchor="w").pack(fill="x", padx=18, pady=(14, 2))
+            values.append(ctk.CTkLabel(card, text=value, text_color=theme.FG_HINT, anchor="w", justify="left",
+                                       font=theme.font(21, "bold")))
+            values[-1].pack(fill="x", padx=18, pady=(0, 14))
+        return values
 
     # ── Monitor logic ─────────────────────────────────────────────────────────
 
@@ -225,7 +182,7 @@ class MonitorTab:
         self._psutil_iface = _find_psutil_iface(self._state.selected_iface)
         if not self._psutil_iface:
             self._status.configure(
-                text="Could not find a matching network adapter via psutil.",
+                text="Could not find the selected network adapter. Check that it is connected.",
                 text_color=theme.ERROR)
             return
 
@@ -233,17 +190,22 @@ class MonitorTab:
         self._windows_link = WindowsLink()
         self._generation += 1
         self._running  = True
+        self._last, self._was_up, self._losses = self._baseline, None, 0
+        self._history.reset()
+        self._events.configure(text="")
+        self._progress.start(calm=True)
         self._start_btn.configure(state="disabled")
         self._stop_btn.configure(state="normal")
         self._reset_btn.configure(state="normal")
         poll_s = self._state.settings.monitor_poll_ms // 1000
         self._status.configure(
-            text=f"Monitoring {self._psutil_iface} — updates every {poll_s}s",
+            text=f"Monitoring {self._psutil_iface}, updated every {poll_s} s",
             text_color=theme.ACCENT)
         self._poll()
 
     def _stop(self):
         self._running = False
+        self._progress.stop()
         self._generation += 1
         if self._after_id:
             self._root.after_cancel(self._after_id)
@@ -315,8 +277,24 @@ class MonitorTab:
         self._iface_val.configure(text=self._psutil_iface, text_color=theme.FG_DIM)
 
         self._show_counters(current)
+        self._record(is_up, current)
 
         self._after_id = self._root.after(self._state.settings.monitor_poll_ms, self._poll)
+
+    def _record(self, is_up, current):
+        """Add this reading to the history, and say when the link was lost."""
+        worse = current is not None and self._last is not None and any(
+            now is not None and before is not None and now > before
+            for now, before in zip(current, self._last))
+        self._last = current
+        self._history.add("bad" if is_up is False else "dim" if is_up is None else "warn" if worse else "good")
+        if is_up is False and self._was_up:
+            self._losses += 1
+            times = "once" if self._losses == 1 else f"{self._losses} times"
+            self._events.configure(text=f"Link lost {times}, last at {datetime.now():%H:%M:%S}",
+                                   text_color=theme.WARNING)
+        if is_up is not None:
+            self._was_up = is_up
 
     def _show_counters(self, current):
         """Show the change since the baseline. Unknown stays unknown, never zero."""

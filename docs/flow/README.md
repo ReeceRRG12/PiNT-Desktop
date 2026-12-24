@@ -1,6 +1,6 @@
 # PiNT Flow in Desktop
 
-Field guide for **PiNT Desktop 1.9.1**. Open **Diagnose → PiNT Flow**, or press **Command-Shift-F** on macOS or **Ctrl-Shift-F** on Windows. **Speed test** opens first.
+Field guide for **PiNT Desktop 2.0.0**. Open **PiNT Flow** under **Speed & AV** in the sidebar, or press **Command-Shift-F** on macOS or **Ctrl-Shift-F** on Windows. **Speed test** opens first.
 
 ## LAN speed test
 
@@ -19,7 +19,9 @@ Use a waiting server with discovery enabled, such as the Flow 0.5 implementation
 
 Use a trusted network. The default port is TCP 5202 and the client cannot verify the server's identity. Select the same mode on both computers. Desktop does not retry or switch to **iPerf3** automatically. Both ends need a build with LAN speed test support. The included wheel supplies the matching client. Use a fresh environment if a different 0.4 build is already installed.
 
-The [server picker](discovery.png) and [speed results](speed-results.png) show the Desktop 1.8.6 panel on macOS with fictional servers and rates.
+The [server picker](discovery.png) and [speed results](speed-results.png) show Desktop 2.0.0 on macOS. All the pictures in this guide use fictional adapters, servers and rates.
+
+PiNT's animations stop while a speed test runs, so that they cannot affect the result. The line under the tabs then shows how far the test has got.
 
 ## Offline checks
 
@@ -40,8 +42,6 @@ The script sets the Flow offline hold and rejects audited Python socket, resolve
 **Flow 0.4 files.** Import a standalone Flow 0.4 JSON result in **Results**. Choose **Export → Native Flow JSON** to preserve the original evidence, including receiver windows, timing uncertainty and any load limits. The [offline example](../../tests/fixtures/flow-04-offline-example.json) is a simulation. Its requested cap is 1 Mbps per direction. The receiver counted 250,000 upload bytes and 248,750 download bytes. These figures describe an in-memory simulation and tell you nothing about available network capacity. Imported settings cannot start a test.
 
 [Client](client.png) · [Path review](review.png) · [Live interval](running.png) · [Server](server.png) · [Results](results.png)
-
-The screenshots show an earlier macOS source build with a loopback adapter supplied by the test harness. They predate the bundled engine and device bind display. The example runs used one second per direction. Their rates measure traffic inside the Mac.
 
 ## Five minutes in the field with iPerf3
 
@@ -110,7 +110,7 @@ Both workflows run `python scripts/build_iperf.py` before PyInstaller. The Windo
 - `network/flow_discovery.py` uses zeroconf to browse on demand. It reads IPv4, port and test settings from the service records. Results are unverified suggestions. The client checks the adapter and test plan again before connecting.
 - `network/flow_client.py` checks the installed library and accepts only a bounded in-memory profile. It validates both receiver summaries against the interval bytes, durations, timing windows and configured limits before handing a result to the session.
 
-- `pint.py`, `gui/flow_tab.py`, `gui/interface_picker.py` and `gui/port_tab.py` handle navigation, adapter selection, Port ID provenance, status and closure. The icon reuses the existing Monitor artwork with the existing text fallback. `network/flow_engine.py`, `flow_path.py` and `flow_jobs.py` own processes, path evidence and execution.
+- `pint.py`, `gui/flow_tab.py`, `gui/interface_picker.py` and `gui/port_tab.py` handle navigation, adapter selection, Port ID provenance, status and closure. `network/flow_engine.py`, `flow_path.py` and `flow_jobs.py` own processes, path evidence and execution.
 - `network/flow_records.py` and `flow_exchange.py` parse stock JSON and newline-delimited JSON. Each **Original** export is the retained output of one direction. Failed or interrupted output may be incomplete. Stock imports remain unverified. No import can populate runnable settings.
 - **Desktop JSON** is a UTF-8 object with `schema` equal to `pint.desktop.flow/1`, `units` equal to `{"rate":"Mbps","time":"s","transfer":"bytes","jitter":"ms","loss":"%"}` and a `runs` array. Each run has a unique UUID, origin, target, port, adapter, protocol, engine, start/end UTC, monotonic elapsed seconds, state, warnings and one or two directional legs. Each leg carries its role, local and remote endpoints, timing, receiver bytes and Mbps, optional sender estimate, transport metrics and path context. Missing numbers are null. The exact keys are frozen in `RUN_FIELDS` and `LEG_FIELDS`. The UI saves one selected record. Summary JSON excludes executable settings, raw logs and intervals. Files are limited to 16 MiB.
 - `network/flow_native.py` validates against the [pinned public schema](../../network/flow_contract/run-v1.schema.json) and checks units, arithmetic and UTC windows. The [examples](../../network/flow_contract/examples) and [MIT licence](../../network/flow_contract/LICENSE) come from the companion's public v1 handover. The new Python dependency is `jsonschema`. The two specs package the schema. Native JSON exports a local client run or preserves an imported native document including unknown inert fields. Desktop uses a session-scoped endpoint UUID, a repeatable revision for the same configuration and standalone group/experiment IDs derived from the run. Local UTC bounds use the run anchor and monotonic offsets. Clock alignment and uncertainty remain unknown. Desktop does not establish persistent physical endpoint identity.

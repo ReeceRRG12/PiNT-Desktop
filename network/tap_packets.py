@@ -14,9 +14,11 @@ MDNS = "224.0.0.251"
 # the PTPv1 alternate domains. None is in 224.0.0.x, so a snooping switch only
 # sends them to ports that have joined.
 PTP_GROUPS = ("224.0.1.129", "224.0.1.130", "224.0.1.131", "224.0.1.132")
+# Where devices announce streams through SAP: the top address of each range that RFC 2974 describes.
+SAP_GROUPS = ("239.255.255.255", "239.195.255.255", "224.2.127.254")
 DANTE_TYPES = ("_netaudio-arc._udp.local.", "_netaudio-cmc._udp.local.")
 
-_WANTED = "igmp or (udp and (port 319 or port 320 or port 5353))"
+_WANTED = "igmp or (udp and (port 319 or port 320 or port 5353 or port 9875))"
 FILTER = f"{_WANTED} or (vlan and ({_WANTED}))"
 
 
@@ -47,6 +49,19 @@ class Lead(NamedTuple):
     clock: str            # Stays the same when a boundary clock passes it on.
     rank: str
     interval: float | None
+    sequence: int | None = None  # Only a PTPv1 leader is named by the Sync messages themselves.
+    dscp: int = 0
+
+
+class Sync(NamedTuple):
+    """A PTPv2 Sync. A clock numbers these and sends several a second."""
+    vlan: int | None
+    source: str
+    version: int
+    domain: str
+    sender: str
+    sequence: int
+    dscp: int
 
 
 class Follow(NamedTuple):
@@ -63,6 +78,14 @@ class Reply(NamedTuple):
     vlan: int | None
     source: str
     payload: bytes
+
+
+class Notice(NamedTuple):
+    """A SAP announcement of a stream, or word that it has ended. The description is undecoded."""
+    vlan: int | None
+    source: str
+    ended: bool
+    text: bytes
 
 
 def _ip(data):
@@ -93,9 +116,10 @@ def _igmp(vlan, source, frame, body):
     return Query(vlan, source, mac, version, _ip(body[4:8]), interval or None)
 
 
-def _ptp(vlan, source, data):
+def _ptp(vlan, source, dscp, data):
     if len(data) < 34:
         return None
+    sequence = data[30] << 8 | data[31]
     if data[0] == 0 and data[1] == 1:
         name = data[4:20].split(b"\0")[0].decode("ascii", "replace")
         domain = "".join(c for c in name if c.isprintable()) or "unnamed"
@@ -104,9 +128,12 @@ def _ptp(vlan, source, data):
             return Follow(vlan, source, 1, domain, sender)
         if data[32] == 0 and len(data) >= 84:
             rank = f"Stratum {data[67]}" + (", preferred" if data[77] else "")
-            return Lead(vlan, source, 1, domain, sender, data[54:60].hex(), rank, _seconds(data[83]))
+            return Lead(vlan, source, 1, domain, sender, data[54:60].hex(), rank, _seconds(data[83]),
+                        sequence, dscp)
     elif data[1] & 15 == 2:  # PTP 2.1 puts its minor version in the high bits.
         kind, domain, sender = data[0] & 15, str(data[4]), data[20:28].hex()
+        if kind == 0:
+            return Sync(vlan, source, 2, domain, sender, sequence, dscp)
         if kind == 1:
             return Follow(vlan, source, 2, domain, sender)
         # An alternate master is a standby that announces itself by design.
@@ -116,8 +143,20 @@ def _ptp(vlan, source, data):
     return None
 
 
+def _sap(vlan, source, data):
+    # Version 1, neither encrypted nor compressed.
+    if len(data) < 8 or data[0] >> 5 != 1 or data[0] & 3:
+        return None
+    text = data[(20 if data[0] & 16 else 8) + 4 * data[1]:]
+    if text[:2] not in (b"v=", b"o="):  # The type of description can come first.
+        kind, _, text = text.partition(b"\0")
+        if kind.lower() != b"application/sdp":
+            return None
+    return Notice(vlan, source, bool(data[0] & 4), text)
+
+
 def parse(frame):
-    """Return a Query, Join, Lead, Follow or Reply from an Ethernet frame, or None."""
+    """Return one of the messages above from an Ethernet frame, or None."""
     size = len(frame)
     if size < 34:
         return None
@@ -143,10 +182,36 @@ def parse(frame):
     sender, port, length = struct.unpack_from("!HHH", body)
     data = body[8:length]
     if port in (319, 320):
-        return _ptp(vlan, source, data)
+        return _ptp(vlan, source, frame[at + 1] >> 2, data)
+    if port == 9875:
+        return _sap(vlan, source, data)
     if sender == 5353 and len(data) >= 12 and data[2] & 0x80 and b"_netaudio-" in data.lower():
         return Reply(vlan, source, data)
     return None
+
+
+def stream(frame):
+    """Read any UDP frame: its (VLAN, source, group, port), its DSCP, and where its data starts.
+
+    The addresses stay packed, because a video stream brings tens of thousands of frames a second.
+    """
+    at, kind, vlan = 14, frame[12:14], None
+    while kind in (b"\x81\0", b"\x88\xa8") and len(frame) >= at + 4:
+        vlan = (frame[at] << 8 | frame[at + 1]) & 0xFFF or None
+        kind = frame[at + 2:at + 4]
+        at += 4
+    data = at + (frame[at] & 15) * 4 if len(frame) > at else at
+    if kind != b"\x08\0" or len(frame) < data + 8 or data < at + 20 or frame[at + 9] != 17:
+        return None
+    # Only the first fragment of a packet has the port.
+    port = 0 if frame[at + 6] & 31 or frame[at + 7] else frame[data + 2] << 8 | frame[data + 3]
+    return (vlan, frame[at + 12:at + 16], frame[at + 16:at + 20], port), frame[at + 1] >> 2, data + 8
+
+
+def clean(text, limit=64):
+    """Names come from the network. Keep them to one short, printable line."""
+    text = "".join(c if c.isprintable() else " " for c in text)
+    return " ".join(text.split())[:limit]
 
 
 def hardware(identity):

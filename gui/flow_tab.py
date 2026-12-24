@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import customtkinter as ctk
 
-from gui import theme as t, widgets
+from gui import native, theme as t, widgets
 from network import flow_client, flow_discovery, flow_source
 from network import flow_engine as engine, flow_exchange as exchange, flow_path as path
 from network.flow_jobs import WINDOWS_UDP_NOTE, Job, Plan, prepare
@@ -37,7 +37,7 @@ def _page(parent):
     CTk's canvas maps its contents straight away, even off screen, and Tk on macOS then
     redraws the whole window for every widget it places. That was most of the launch time.
     """
-    page = ctk.CTkScrollableFrame(parent, fg_color="transparent", scrollbar_button_color=t.DIVIDER)
+    page = widgets.scroll_area(parent)
     if sys.platform == "darwin":
         canvas = page.master
         canvas.itemconfigure("all", state="hidden")
@@ -60,40 +60,20 @@ def _label(parent, text="", size=13, colour=t.FG_DIM, bold=False):
 
 def _button(parent, text, callback, primary=False, side="left", width=80):
     factory = widgets.primary_button if primary else widgets.secondary_button
-    button = factory(parent, text, callback, width=width, height=33)
-    button.pack(side=side, padx=3)
-    # CTk buttons have no default keyboard activation.
-    tk.Frame.configure(button, takefocus=True)
-    tk.Frame.bind(button, "<Return>", lambda event: button.invoke())
-    tk.Frame.bind(button, "<space>", lambda event: button.invoke())
-    tk.Frame.bind(button, "<FocusIn>", lambda event: button.configure(border_color=t.FG, border_width=2))
-    tk.Frame.bind(button, "<FocusOut>", lambda event: button.configure(
-        border_color=t.DIVIDER, border_width=0 if primary else 1))
+    button = factory(parent, text, callback, width=width)
+    button.pack(side=side, padx=(0, 8) if side == "left" else (8, 0))
     return button
 
 
 def _field(parent, title, value="", width=90, options=None, expand=False, hint=""):
-    frame = ctk.CTkFrame(parent, fg_color="transparent")
-    frame.pack(side="left", fill="x", expand=expand, padx=(0, 9))
-    _label(frame, title, 12)
     if options:
-        control = ctk.CTkOptionMenu(frame, values=list(options), width=width, height=34,
-                                    dynamic_resizing=False, fg_color=t.PANEL, text_color=t.FG,
-                                    button_color=t.DIVIDER, button_hover_color=t.NAV_ACTIVE,
-                                    font=t.font(13), dropdown_font=t.font(13))
+        control = widgets.field(parent, title, widgets.option_menu, expand, values=options, width=width,
+                                dynamic_resizing=False)
         control.set(value or options[0])
-        tk.Frame.configure(control, takefocus=True)
-        tk.Frame.bind(control, "<space>", control._clicked)
-        tk.Frame.bind(control, "<Down>", control._clicked)
-        tk.Frame.bind(control, "<FocusIn>", lambda event: control.configure(button_color=t.ACCENT))
-        tk.Frame.bind(control, "<FocusOut>", lambda event: control.configure(button_color=t.DIVIDER))
     else:
-        control = ctk.CTkEntry(frame, width=width, height=34, fg_color=t.PANEL,
-                               border_color=t.DIVIDER, border_width=1, text_color=t.FG,
-                               placeholder_text=hint, font=t.font(14))
+        control = widgets.field(parent, title, widgets.entry, expand, width=width, placeholder_text=hint)
         if value:
             control.insert(0, value)
-    control.pack(fill="x")
     return control
 
 
@@ -120,13 +100,14 @@ def _rate(leg):
 def _rate_cards(parent):
     row = ctk.CTkFrame(parent, fg_color="transparent")
     cards = {}
-    for direction in ("upload", "download"):
-        card = ctk.CTkFrame(row, fg_color=t.PANEL, corner_radius=10)
-        card.pack(side="left", fill="both", expand=True, padx=(0, 8))
+    for column, direction in enumerate(("upload", "download")):
+        row.grid_columnconfigure(column, weight=1, uniform="rate")
+        card = widgets.card(row)
+        card.grid(row=0, column=column, sticky="nsew", padx=0 if column else (0, 10))
         box = ctk.CTkFrame(card, fg_color="transparent")
-        box.pack(fill="both", expand=True, padx=14, pady=9)
-        _label(box, direction.upper(), 12, t.FG_DIM, True)
-        cards[direction] = (_label(box, "Pending", 18, t.ACCENT, True),
+        box.pack(fill="both", expand=True, padx=18, pady=(12, 14))
+        _label(box, direction.title(), 12)
+        cards[direction] = (_label(box, "Pending", 26, t.ACCENT, True),
                             _label(box, "No measurement yet", 12))
     return row, cards
 
@@ -163,28 +144,26 @@ class FlowTab:
         self._timer = root.after(120, self._tick)
 
     def _build(self, parent):
+        # The pages scroll, so their right edge leaves room for the scroll bar.
         panel = ctk.CTkFrame(parent, fg_color="transparent")
-        panel.pack(fill="both", expand=True, padx=18, pady=(8, 0))
-        nav = _row(panel, 2)
-        self._tabs = {name: _button(nav, title, lambda n=name: self._visit(n), width=104)
-                      for name, title in _VIEWS.items()}
-        self._tabs["Client"].pack_configure(padx=(18, 3))
-        self._engine_label = widgets.status_label(nav, "Memory only")
-        self._engine_label.pack(side="right", padx=6)
+        panel.pack(fill="both", expand=True, padx=(t.EDGE, t.EDGE - widgets.BAR))
+        self._tabs = widgets.Tabs(panel, _VIEWS, self._visit, maximum=1)
+        self._tabs.pack(fill="x", padx=(0, widgets.BAR), pady=(0, 10))
+        self._tabs["Client"].pack_configure(padx=(18, 6))
+        self._progress = self._tabs.line
+        self._engine_label = ctk.CTkLabel(self._tabs.row, text="Memory only", text_color=t.FG_HINT,
+                                          font=t.font(12), height=20)
+        self._engine_label.pack(side="right")
 
         # Fixed status and Stop remain accessible even with Advanced expanded.
-        self._footer = footer = ctk.CTkFrame(panel, fg_color=t.SIDEBAR, corner_radius=9)
-        footer.pack(side="bottom", fill="x", pady=(6, 0))
+        self._footer = footer = widgets.card(panel)
+        footer.pack(side="bottom", fill="x", padx=(0, widgets.BAR), pady=(10, 0))
         self._start = _button(footer, "Start", self._begin, primary=True, side="right", width=146)
+        self._start.pack_configure(padx=(8, 10), pady=10)
         self._stop = _button(footer, "Stop", self._stop_active, side="right", width=104)
         self._stop.configure(text_color=t.ERROR)
-        self._status = ctk.CTkLabel(footer, text="", anchor="w", justify="left",
-                                    text_color=t.FG, font=t.font(13), height=44)
-        self._status.pack(fill="x", expand=True, padx=12, pady=4)
-        self._status.configure(wraplength=415)
-        self._progress = widgets.scan_progressbar(panel, mode="determinate", maximum=1,
-                                                  side="bottom", fill="x", pady=(3, 0))
-        self._progress.pack_forget()
+        self._status = widgets.toolbar_status(footer, "")
+        self._status.pack_configure(padx=(16, 8), pady=16)
         self._pages = {name: _page(panel) for name in _VIEWS}
         self._native(self._pages["Native"])
         self._client(self._pages["Client"])
@@ -194,13 +173,13 @@ class FlowTab:
 
     def _native(self, page):
         self._native_header = _row(page, 8)
-        self._native_title = _label(self._native_header, "LAN speed test", 20, t.FG, True)
+        self._native_title = _label(self._native_header, "LAN speed test", 18, t.FG, True)
         self._native_title.pack_configure(side="left", expand=True)
-        self._native_note = _label(page, "", 14, t.FG_MUTED)
-        self._activity = ctk.CTkFrame(page, fg_color=t.PANEL, corner_radius=10)
+        self._native_note = _label(page)
+        self._activity = widgets.card(page)
         box = ctk.CTkFrame(self._activity, fg_color="transparent")
-        box.pack(fill="x", padx=18, pady=16)
-        self._phase = _label(box, "Connecting", 22, t.ACCENT, True)
+        box.pack(fill="x", padx=20, pady=20)
+        self._phase = _label(box, "Connecting", 26, t.ACCENT, True)
         _label(box, "Upload and download rates appear when the test finishes.")
 
     def _client(self, page):
@@ -208,10 +187,12 @@ class FlowTab:
         self._host = _field(first, "Destination IP or hostname", expand=True, hint="Wired IP or hostname")
         self._port = _field(first, "Port", "5201", 78)
         self._direction = _field(first, "Direction", width=142, options=list(_DIRECTIONS))
+        self._direction.master.pack_configure(padx=0)
         self._host.bind("<Return>", lambda event: self._begin() if self._view == "Client" else None)
         second = _row(page)
         self._source = _field(second, "Source on selected adapter", options=[_OS], expand=True)
         self._advanced_button = _button(second, "Advanced  ▾", self._toggle, width=112)
+        self._advanced_button.pack_configure(anchor="s", padx=0)
         self._advanced = ctk.CTkFrame(page, fg_color="transparent")
         opts = _row(self._advanced)
         self._protocol = _field(opts, "Protocol", options=["TCP", "UDP"], width=95)
@@ -219,8 +200,9 @@ class FlowTab:
         self._streams = _field(opts, "Streams", "1", 72)
         self._interval = _field(opts, "Interval (s)", "1", 83)
         self._rate = _field(opts, "UDP total (Mbps)", "1", 118)
-        _label(self._advanced, "1 to 60 s   ·   1 to 8 streams   ·   0.25 to 10 s reports   ·   "
-               "UDP only, 0.01 to 1,000 Mbps split across streams", 12)
+        widgets.wrap_to(_label(
+            self._advanced, "1 to 60 s   ·   1 to 8 streams   ·   0.25 to 10 s reports   ·   "
+            "UDP only, 0.01 to 1,000 Mbps split across streams", 12), self._advanced, 0)
         self._engine_settings(self._advanced)
         self._plan_label = _label(page, "", 13, t.FG_MUTED)
         for control in (self._rate, self._seconds, self._streams, self._interval):
@@ -242,6 +224,7 @@ class FlowTab:
         self._server_port = _field(form, "Port", "5201", 76)
         self._policy = _field(form, "Five-minute limit", width=165,
                               options=["Successive tests", "One-off test"])
+        self._policy.master.pack_configure(padx=0)
         _label(page, "Any reachable stock client can test without pairing. Allow TCP control "
                "and, for UDP tests, UDP data on the same port. PiNT leaves the firewall alone.")
         _label(page, "Expiry interrupts active tests. One-off accepts a single direction. "
@@ -249,9 +232,10 @@ class FlowTab:
         if sys.platform == "win32":
             _label(page, WINDOWS_UDP_NOTE, 13, t.WARNING)
         self._listener = _label(page, "Stopped", 16, t.FG, True)
+        self._listener.pack_configure(pady=(12, 2))
         self._example = _label(page, "", 14, t.ACCENT)
         tools = _row(page)
-        _button(tools, "Copy client example", self._copy_example, width=148)
+        _button(tools, "Copy client example", self._copy_example, width=154)
         self._server_advanced_button = _button(tools, "Advanced  ▾", self._toggle, side="right", width=112)
         self._server_advanced = ctk.CTkFrame(page, fg_color="transparent")
         self._engine_settings(self._server_advanced)
@@ -267,24 +251,19 @@ class FlowTab:
         if self._bundled:
             restore = _button(row, "Use bundled", lambda: self._probe(self._bundled), width=108)
         self._engine_buttons.append((choose, restore))
-        _label(row, "Applies to client and server for this session.", 12)
+        _label(row, "Applies to client and server for this session.", 12).pack_configure(side="left")
 
     def _results(self, page):
         row = _row(page)
         self._history = _field(row, "Session records  ·  newest first", options=["No results"], expand=True)
         self._history.configure(command=self._select)
         self._import_btn = _button(row, "Import JSON…", self._import, width=112)
-        self._import_btn.pack_configure(anchor="s")
+        self._import_btn.pack_configure(anchor="s", padx=0)
         self._overview = ctk.CTkFrame(page, fg_color="transparent")
         cards, self._result_cards = _rate_cards(self._overview)
         cards.pack(fill="x", pady=6)
         self._result_note = _label(self._overview)
-        self._report = ctk.CTkTextbox(page, height=172, wrap="word", fg_color=t.PANEL,
-                                      text_color=t.FG, font=t.font(13), padx=12, pady=8)
-        # While the page is hidden the text has no size, so CTk would lay out its scrollbars
-        # again every 200 ms. This minimum, below the normal size, prevents that.
-        self._report.grid_columnconfigure(0, minsize=400)
-        self._report.grid_rowconfigure(0, minsize=140)
+        self._report = widgets.TextArea(page, height=172, padx=12, pady=8)
         self._result_tools = tools = _row(page)
         self._again = _button(tools, "Run again", self._repeat)
         self._retry = _button(tools, "Retry missing", lambda: self._repeat(True))
@@ -299,9 +278,10 @@ class FlowTab:
                                        "Native Flow JSON", "Original upload", "Original download"])
         _button(export, "Save…", self._save, True).pack_configure(anchor="s")
         _button(export, "Session workbook", self._workbook, width=140).pack_configure(anchor="s")
-        _label(self._exports, "CSV includes all Flow records. JSON and original output use the selected run. "
-               "Redacted copies and CSV omit identifiers, times, free text and raw evidence. "
-               "The session workbook contains identifiers.", 12)
+        widgets.wrap_to(_label(
+            self._exports, "CSV includes all Flow records. JSON and original output use the selected run. "
+            "Redacted copies and CSV omit identifiers, times, free text and raw evidence. "
+            "The session workbook contains identifiers.", 12), self._exports, 0)
         self._select()
 
     def _toggle_details(self):
@@ -315,7 +295,7 @@ class FlowTab:
             self._exports.pack(fill="x")
             self._export_toggle.configure(text="Export  ▴")
 
-    def _say(self, text, colour=t.FG):
+    def _say(self, text, colour=t.FG_DIM):
         self._status.configure(text=text, text_color=colour)
 
     def _toggle(self):
@@ -399,7 +379,7 @@ class FlowTab:
         if self._native_live:
             self._open_setup()
         else:
-            self._say(problem or "Simulation only. No network traffic.", t.WARNING if problem else t.FG)
+            self._say(problem or "Simulation only. No network traffic.", t.WARNING if problem else t.FG_DIM)
 
     def _visit(self, name):
         """Only an explicit visit to an iPerf3 page may look for the executable."""
@@ -431,8 +411,7 @@ class FlowTab:
             # On macOS, remapping the visible scrollable frame can leave it blank.
             if key != name:
                 page.pack_forget()
-            self._tabs[key].configure(text_color=t.ACCENT if key == name else t.FG_DIM,
-                                      fg_color=t.NAV_ACTIVE if key == name else t.PANEL)
+        self._tabs.select(name)
         self._pages[name].pack(fill="both", expand=True)
         self._controls()
 
@@ -452,10 +431,10 @@ class FlowTab:
         if self._view == "Results" or busy:
             self._start.pack_forget()
         elif not self._start.winfo_manager():
-            self._start.pack(side="right", before=self._status, padx=3)
+            self._start.pack(side="right", before=self._status, padx=(8, 10), pady=10)
         if busy or self._pending == "prepare":
             if not self._stop.winfo_manager():
-                self._stop.pack(side="right", before=self._status, padx=3)
+                self._stop.pack(side="right", before=self._status, padx=(8, 10), pady=10)
         else:
             self._stop.pack_forget()
         self._start_action(start)
@@ -482,8 +461,7 @@ class FlowTab:
             if self._setup:
                 action = self._setup.action
                 enabled = enabled and bool(self._setup.host.get())
-        self._start.configure(text=action, state="normal" if enabled else "disabled",
-                              text_color_disabled=t.FG_DIM, fg_color=t.ACCENT if enabled else t.PANEL)
+        self._start.configure(text=action, state="normal" if enabled else "disabled")
 
     def on_show(self):
         if not self.state.flow_busy and not self._pending:
@@ -576,7 +554,7 @@ class FlowTab:
         self._seconds_planned = job.planned_seconds
         if self._native_live:
             self._phase.configure(text=job.phase)
-            self._activity.pack(fill="x", pady=16)
+            self._activity.pack(fill="x", pady=(12, 0))
         self._new_job("Native", job)
         self._launch("native", job.run)
 
@@ -634,12 +612,12 @@ class FlowTab:
         window.title("Review PiNT Flow test")
         window.transient(self.root)
         window.configure(fg_color=t.BG)
-        window.geometry("560x465")
+        widgets.open_over(window, self.root, 600, 490)
         self._review = window
         buttons = ctk.CTkFrame(window, fg_color="transparent")
-        buttons.pack(side="bottom", fill="x", padx=16, pady=10)
-        frame = ctk.CTkScrollableFrame(window, fg_color="transparent")
-        frame.pack(fill="both", expand=True, padx=16, pady=8)
+        buttons.pack(side="bottom", fill="x", padx=24, pady=(10, 20))
+        frame = widgets.scroll_area(window)
+        frame.pack(fill="both", expand=True, padx=(24, 24 - widgets.BAR), pady=(18, 0))
         _label(frame, "Review the authorised path", 18, t.FG, True)
         candidates = {review.destination: review for review in reviews}
         choice = _field(_row(frame), "Resolved destination", options=list(candidates), expand=True)
@@ -668,6 +646,7 @@ class FlowTab:
         window.protocol("WM_DELETE_WINDOW", self._dismiss)
         window.bind("<Escape>", lambda event: self._dismiss())
         window.grab_set()
+        native.blend_title_bar(window, t.BG)
 
     def _dismiss(self):
         if self._review:
@@ -677,7 +656,6 @@ class FlowTab:
 
     def _new_job(self, mode, native_job=None):
         self._mode, self.state.flow_busy = mode, True
-        self._progress.pack(side="bottom", after=self._footer, fill="x", pady=(3, 0))
         self._job_epoch = self._epoch
         self._start_time, self._wall = monotonic(), time()
         self._active_status = ("Testing Flow server" if self._native_live else "Simulating in memory"
@@ -736,8 +714,9 @@ class FlowTab:
         # Bars follow observed time bounds. No interpolation across gaps.
         top = 23 * t._scale()
         for start, end, rate in self._points:
-            canvas.create_rectangle(width*start/span, height-1, width*end/span-1,
-                                    (height-top-1)*(1-rate/peak)+top, fill=t.ACCENT, outline="")
+            left, right, level = width*start/span, width*end/span - 2, (height-top-1)*(1-rate/peak)+top
+            canvas.create_rectangle(left, height, right, level, fill=t.SELECT, outline="")
+            canvas.create_rectangle(left, level, right, level + 2*t._scale(), fill=t.ACCENT, outline="")
         role = "sender" if self._active_status == "Upload" else "receiver"
         canvas.create_text(8, 3, anchor="nw", fill=t.FG, font=t.tk_font(12),
                            text=f"Last {role} interval   {self._points[-1][2]:,.2f} Mbps")
@@ -791,8 +770,8 @@ class FlowTab:
                 self._review_native()
         self._indicator()
         self._controls()
-        self._progress["value"] = 0
-        self._progress.pack_forget()
+        self._progress["value"] = int(task in ("native", "client") and event == "done"
+                                      and value.status == "completed")
         if task == "server":
             self._listener.configure(text="Stopped")
         if task == "native" and self._job_epoch != self._epoch:
@@ -806,7 +785,7 @@ class FlowTab:
         elif task == "server":
             message = job.reason or value.message or "One-off listener finished."
             self._listener.configure(text="Stopped   ·   " + message)
-            self._say(message, t.WARNING if value.status != "completed" else t.FG)
+            self._say(message, t.WARNING if value.status != "completed" else t.FG_DIM)
         elif task in ("native", "client", "import"):
             if self._epoch != self._job_epoch:
                 self._say("Session cleared. Unfinished result discarded.")
@@ -958,7 +937,7 @@ class FlowTab:
         self._retry.configure(state="normal" if retry else "disabled")
         for button, visible in ((self._again, repeat), (self._retry, retry)):
             if visible:
-                button.pack(side="left", padx=3, before=self._details)
+                button.pack(side="left", padx=(0, 8), before=self._details)
             else:
                 button.pack_forget()
         if not details and self._show_rates(record):
@@ -1140,10 +1119,10 @@ class _NativeSetup:
                               side="right", width=130)
         self.frame = ctk.CTkFrame(tab._pages["Native"], fg_color="transparent")
         self.frame.pack(fill="x")
-        card = ctk.CTkFrame(self.frame, fg_color=t.SIDEBAR, corner_radius=10)
-        card.pack(fill="x", pady=(12, 6))
+        card = widgets.card(self.frame)
+        card.pack(fill="x", pady=(14, 8))
         fields = ctk.CTkFrame(card, fg_color="transparent")
-        fields.pack(fill="x", padx=(16, 7), pady=10)
+        fields.pack(fill="x", padx=(20, 8), pady=(12, 16))
         local = _row(fields)
         self.source = None
         if len(sources) == 1:
@@ -1160,8 +1139,8 @@ class _NativeSetup:
         self.host = _field(row, "Flow server IPv4", expand=True)
         self.port = _field(row, "TCP port", "5202", 86)
         self.find = _button(row, "Find servers", self.find_servers, width=126)
-        self.find.pack_configure(anchor="s", padx=(0, 9))
-        self.find.configure(text_color=t.ACCENT, border_color=t.ACCENT)
+        self.find.pack_configure(anchor="s", padx=(0, 12))
+        self.find.configure(text_color=t.ACCENT)
         for widget, limit in ((self.host, 15), (self.port, 5), (self.rate, 3)):
             check = self.frame.register(lambda text, size=limit: self.endpoint_edit(text, size))
             widget.configure(validate="key", validatecommand=(check, "%P"))
@@ -1342,7 +1321,7 @@ class _NativeSetup:
             # Flow's default instance name repeats the address and port.
             default = f"PiNT Flow {server.host.replace('.', '-')} ({server.port})"
             name = "" if server.name == default else f"    ·    {server.name[:35]}"
-            _label(row, f"{endpoint}    ·    {mode}{name}", 13, t.FG)
+            _label(row, f"{endpoint}    ·    {mode}{name}", 13, t.FG).pack_configure(side="left", expand=True)
 
     def choose_server(self, server):
         if self.tab._pending or server not in self.servers or not self._current():

@@ -22,71 +22,55 @@ class MdnsTab:
         self._build(parent)
 
     def _build(self, parent):
-        widgets.description(
-            parent,
-            "Discovers devices on the local network that advertise services via mDNS (Bonjour).\n\n"
-            "Commonly used to find printers, cameras, smart devices, and Apple services "
-            "without needing access to the switch or DHCP server.")
+        widgets.description(parent, "Finds printers, cameras, speakers, Dante devices and anything else that "
+                                    "announces itself over mDNS (Bonjour) on your local network.")
 
-        # ── Top toolbar ───────────────────────────────────────────────────────
         top = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        top.pack(fill="x", padx=10, pady=(0, 2))
+        top.pack(fill="x", padx=theme.EDGE)
 
         self.scan_btn = widgets.primary_button(top, "Scan", self.start_scan)
         self.scan_btn.pack(side="right")
 
-        self.toggle_btn = widgets.secondary_button(
-            top, "Full View", self._toggle_view,
-            width=90, font=theme.font(10))
-        self.toggle_btn.pack(side="right", padx=(0, 5))
+        self.toggle_btn = widgets.secondary_button(top, "Show all services", self._toggle_view, width=146)
+        self.toggle_btn.pack(side="right", padx=(0, 10))
 
         self.status = widgets.toolbar_status(top, "Press Scan to discover mDNS devices")
 
-        # ── Progress bar ──────────────────────────────────────────────────────
-        self._progress = widgets.scan_progressbar(
-            parent, fill="x", padx=10, pady=(0, 4))
+        self._progress = widgets.scan_progressbar(parent, fill="x", padx=theme.EDGE, pady=(12, 14))
 
-        # ── Filter bar ────────────────────────────────────────────────────────
+        # ── Filter ────────────────────────────────────────────────────────────
         search = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        search.pack(fill="x", padx=10, pady=(0, 5))
-
-        ctk.CTkLabel(search, text="Filter:",
-                     fg_color="transparent", text_color=theme.FG_DIM,
-                     font=theme.font(10)).pack(side="left")
-
+        search.pack(fill="x", padx=theme.EDGE, pady=(0, 10))
+        ctk.CTkLabel(search, text="Filter", fg_color="transparent", text_color=theme.FG_DIM,
+                     font=theme.font(13)).pack(side="left", padx=(0, 10))
         self._filter_var = tk.StringVar()
         self._filter_var.trace_add("write", self._apply_filter)
-        ctk.CTkEntry(search,
-                     textvariable=self._filter_var,
-                     fg_color=theme.PANEL, text_color=theme.FG,
-                     border_color=theme.DIVIDER, border_width=1,
-                     font=theme.font(10)).pack(
-                         side="left", fill="x", expand=True, padx=(5, 0))
+        widgets.entry(search, textvariable=self._filter_var).pack(side="left", fill="x", expand=True)
 
-        # ── Results tree ──────────────────────────────────────────────────────
+        # ── Results ───────────────────────────────────────────────────────────
         self._tree, tree_frame = widgets.results_tree(parent, [
-            ("friendly", "Device Name",  200),
-            ("type",     "Service Type", 160),
-            ("ip",       "IP Address",   110),
-        ])
-        tree_frame.pack(fill="both", expand=True, padx=10, pady=(0, 5))
+            ("friendly", "Device",  300),
+            ("type",     "Service", 220),
+            ("ip",       "Address", 160),
+        ], "Devices appear here after a scan")
+        tree_frame.pack(fill="both", expand=True, padx=theme.EDGE)
 
         # ── Bottom bar ────────────────────────────────────────────────────────
         bottom = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        bottom.pack(side="bottom", before=tree_frame, fill="x", padx=10, pady=(0, 5))
+        bottom.pack(side="bottom", before=tree_frame, fill="x", padx=theme.EDGE, pady=(12, 0))
 
         self._detail = ctk.CTkLabel(bottom, text="",
                                     fg_color="transparent", text_color=theme.FG_DIM,
-                                    font=theme.font(9), anchor="w")
+                                    font=theme.font(12), anchor="w")
 
         self.export_btn = widgets.secondary_button(
             bottom, "Export CSV", self._export_csv,
-            width=90, state="disabled")
-        self.export_btn.pack(side="right", padx=(5, 0))
+            width=104, state="disabled")
+        self.export_btn.pack(side="right", padx=(10, 0))
 
         self.copy_btn = widgets.secondary_button(
             bottom, "Copy", self._copy, state="disabled")
-        self.copy_btn.pack(side="right", padx=(5, 0))
+        self.copy_btn.pack(side="right", padx=(10, 0))
         # Packed last, so a long detail is cut short instead of pushing the buttons out.
         self._detail.pack(side="left", fill="x", expand=True)
 
@@ -101,8 +85,8 @@ class MdnsTab:
         self.export_btn.configure(state="disabled")
         self.copy_btn.configure(state="disabled")
         self.status.configure(
-            text=f"Scanning for mDNS devices... ({timeout}s)",
-            text_color=theme.WARNING)
+            text=f"Listening for mDNS devices for {timeout} s",
+            text_color=theme.ACCENT)
         for row in self._tree.get_children():
             self._tree.delete(row)
         self._results = []
@@ -123,7 +107,7 @@ class MdnsTab:
 
     def _scan_error(self, message):
         self._progress.stop()
-        self.status.configure(text="Discovery failed — see details below", text_color=theme.ERROR)
+        self.status.configure(text="Discovery failed. See the details below.", text_color=theme.ERROR)
         self._detail.configure(text=message)
         self.scan_btn.configure(state="normal")
 
@@ -141,8 +125,8 @@ class MdnsTab:
         self._apply_filter()
         count = len(devices)
         self.status.configure(
-            text=f"✅ Found {count} mDNS device{'s' if count != 1 else ''}",
-            text_color=theme.SUCCESS if count > 0 else theme.ERROR)
+            text=f"Found {count} mDNS device{'s' if count != 1 else ''}",
+            text_color=theme.SUCCESS if count > 0 else theme.WARNING)
         if warning:
             self.status.configure(
                 text=f"Found {count} mDNS device{'s' if count != 1 else ''}. Search incomplete.",
@@ -160,24 +144,22 @@ class MdnsTab:
         query = self._filter_var.get().lower()
         for row in self._tree.get_children():
             self._tree.delete(row)
+        self._tree.say("Nothing here matches. Show all services, or change the filter." if self._results else
+                       "Devices appear here after a scan")
+        hidden = 0
         for d in self._results:
-            if self._view_mode == "simple" and not d.get("simple", False):
+            values = tuple(d.get(key, "") for key in ("friendly", "type", "ip"))
+            if not any(query in value.lower() for value in values):
                 continue
-            friendly = d.get("friendly", "")
-            stype    = d.get("type",     "")
-            ip       = d.get("ip",       "")
-            if query in friendly.lower() or query in stype.lower() or query in ip.lower():
-                self._tree.insert("", "end",
-                                   values=(friendly, stype, ip),
-                                   tags=(d.get("raw", ""),))
+            if self._view_mode == "simple" and not d.get("simple", False):
+                hidden += 1
+            else:
+                self._tree.insert("", "end", values=values, tags=(d.get("raw", ""),))
+        self.toggle_btn.configure(text="Show main services" if self._view_mode == "full" else
+                                  f"Show {hidden} more" if hidden else "Show all services")
 
     def _toggle_view(self):
-        if self._view_mode == "simple":
-            self._view_mode = "full"
-            self.toggle_btn.configure(text="Simple View")
-        else:
-            self._view_mode = "simple"
-            self.toggle_btn.configure(text="Full View")
+        self._view_mode = "full" if self._view_mode == "simple" else "simple"
         self._apply_filter()
 
     def _on_select(self, _event):
@@ -197,7 +179,7 @@ class MdnsTab:
             if self._view_mode == "simple" and not d.get("simple", False):
                 continue
             lines.append(f"{d.get('friendly','')}\t{d.get('type','')}\t{d.get('ip','')}")
-        widgets.copy_to_clipboard(self._root, "\n".join(lines), self.status)
+        widgets.copy_to_clipboard(self._root, "\n".join(lines))
 
     def _export_csv(self):
         if not self._results:
@@ -225,5 +207,5 @@ class MdnsTab:
             self.status.configure(text=f"Export failed: {exc}", text_color=theme.ERROR)
             return
         self.status.configure(
-            text=f"✅ Exported to {os.path.basename(filepath)}",
+            text=f"Exported to {os.path.basename(filepath)}",
             text_color=theme.SUCCESS)

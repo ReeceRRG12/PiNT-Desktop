@@ -16,136 +16,63 @@ class SnmpTab:
         self._build(parent)
 
     def _build(self, parent):
-        widgets.description(
-            parent,
-            "Query SNMP-enabled devices (switches, routers, APs) using community-string authentication.\n\n"
-            "GET retrieves a single OID value. WALK traverses an OID subtree and returns all values beneath it.")
+        widgets.description(parent, "Reads values from switches, routers and access points over SNMP v1 or v2c. "
+                                    "GET reads one value. WALK reads everything below an OID, such as a table.")
+
+        # ── Where to ask, and what for ────────────────────────────────────────
+        row1 = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
+        row1.pack(fill="x", padx=theme.EDGE, pady=(0, 10))
+        self._host_var = tk.StringVar()
+        widgets.field(row1, "Host name or IP address", widgets.entry, textvariable=self._host_var, width=230)
+        self._community_var = tk.StringVar(value="public")
+        widgets.field(row1, "Community", widgets.entry, textvariable=self._community_var, width=150)
+        self._port_var = tk.StringVar(value="161")
+        widgets.field(row1, "Port", widgets.entry, textvariable=self._port_var, width=80)
+        self._version_var = tk.StringVar(value="v2c")
+        widgets.field(row1, "Version", widgets.option_menu, values=["v2c", "v1"],
+                      variable=self._version_var, width=90)
+
+        row2 = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
+        row2.pack(fill="x", padx=theme.EDGE, pady=(0, 14))
+        self._oid_preset_var = tk.StringVar(value="System Description")
+        widgets.field(row2, "Preset", widgets.option_menu, values=list(COMMON_OIDS),
+                      variable=self._oid_preset_var, command=self._on_oid_preset, width=230)
+        self._oid_var = tk.StringVar(value=COMMON_OIDS["System Description"])
+        widgets.field(row2, "OID", widgets.entry, textvariable=self._oid_var, width=242)
+        self._op_var = tk.StringVar(value="GET")
+        widgets.field(row2, "Operation", widgets.option_menu, values=["GET", "WALK"],
+                      variable=self._op_var, width=90)
 
         # ── Toolbar ───────────────────────────────────────────────────────────
         top = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        top.pack(fill="x", padx=10, pady=(0, 2))
+        top.pack(fill="x", padx=theme.EDGE)
 
         self._query_btn = widgets.primary_button(top, "Query", self._start_query)
         self._query_btn.pack(side="right")
 
-        self._status = widgets.toolbar_status(top, "Enter host details and press Query")
+        self._status = widgets.toolbar_status(top, "Enter a host and press Query")
 
-        # ── Connection row ────────────────────────────────────────────────────
-        row1 = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        row1.pack(fill="x", padx=10, pady=(0, 4))
+        self._progress = widgets.scan_progressbar(parent, fill="x", padx=theme.EDGE, pady=(12, 14))
 
-        ctk.CTkLabel(row1, text="Host:",
-                     fg_color="transparent", text_color=theme.FG_DIM,
-                     font=theme.font(10)).pack(side="left")
-        self._host_var = tk.StringVar()
-        ctk.CTkEntry(row1,
-                     textvariable=self._host_var,
-                     placeholder_text="192.168.1.1",
-                     fg_color=theme.PANEL, text_color=theme.FG,
-                     border_color=theme.DIVIDER, border_width=1,
-                     font=theme.font(10), width=150).pack(side="left", padx=(5, 14))
-
-        ctk.CTkLabel(row1, text="Community:",
-                     fg_color="transparent", text_color=theme.FG_DIM,
-                     font=theme.font(10)).pack(side="left")
-        self._community_var = tk.StringVar(value="public")
-        ctk.CTkEntry(row1,
-                     textvariable=self._community_var,
-                     fg_color=theme.PANEL, text_color=theme.FG,
-                     border_color=theme.DIVIDER, border_width=1,
-                     font=theme.font(10), width=100).pack(side="left", padx=(5, 14))
-
-        ctk.CTkLabel(row1, text="Port:",
-                     fg_color="transparent", text_color=theme.FG_DIM,
-                     font=theme.font(10)).pack(side="left")
-        self._port_var = tk.StringVar(value="161")
-        ctk.CTkEntry(row1,
-                     textvariable=self._port_var,
-                     fg_color=theme.PANEL, text_color=theme.FG,
-                     border_color=theme.DIVIDER, border_width=1,
-                     font=theme.font(10), width=55).pack(side="left", padx=(5, 14))
-
-        ctk.CTkLabel(row1, text="Version:",
-                     fg_color="transparent", text_color=theme.FG_DIM,
-                     font=theme.font(10)).pack(side="left")
-        self._version_var = tk.StringVar(value="v2c")
-        ctk.CTkOptionMenu(
-            row1,
-            values=["v2c", "v1"],
-            variable=self._version_var,
-            fg_color=theme.PANEL, text_color=theme.FG,
-            button_color=theme.DIVIDER, button_hover_color=theme.PANEL_HOVER,
-            dropdown_fg_color=theme.PANEL, dropdown_text_color=theme.FG,
-            dropdown_hover_color=theme.PANEL_HOVER,
-            font=theme.font(10), width=70).pack(side="left", padx=5)
-
-        # ── OID row ───────────────────────────────────────────────────────────
-        row2 = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        row2.pack(fill="x", padx=10, pady=(0, 4))
-
-        ctk.CTkLabel(row2, text="OID:",
-                     fg_color="transparent", text_color=theme.FG_DIM,
-                     font=theme.font(10)).pack(side="left")
-
-        self._oid_var = tk.StringVar(value=COMMON_OIDS["System Description"])
-        ctk.CTkEntry(row2,
-                     textvariable=self._oid_var,
-                     fg_color=theme.PANEL, text_color=theme.FG,
-                     border_color=theme.DIVIDER, border_width=1,
-                     font=theme.font(10), width=260).pack(side="left", padx=(5, 10))
-
-        ctk.CTkLabel(row2, text="Preset:",
-                     fg_color="transparent", text_color=theme.FG_DIM,
-                     font=theme.font(10)).pack(side="left")
-        self._oid_preset_var = tk.StringVar(value="System Description")
-        ctk.CTkOptionMenu(
-            row2,
-            values=list(COMMON_OIDS.keys()),
-            variable=self._oid_preset_var,
-            command=self._on_oid_preset,
-            fg_color=theme.PANEL, text_color=theme.FG,
-            button_color=theme.DIVIDER, button_hover_color=theme.PANEL_HOVER,
-            dropdown_fg_color=theme.PANEL, dropdown_text_color=theme.FG,
-            dropdown_hover_color=theme.PANEL_HOVER,
-            font=theme.font(10), width=180).pack(side="left", padx=(5, 14))
-
-        ctk.CTkLabel(row2, text="Operation:",
-                     fg_color="transparent", text_color=theme.FG_DIM,
-                     font=theme.font(10)).pack(side="left")
-        self._op_var = tk.StringVar(value="GET")
-        ctk.CTkOptionMenu(
-            row2,
-            values=["GET", "WALK"],
-            variable=self._op_var,
-            fg_color=theme.PANEL, text_color=theme.FG,
-            button_color=theme.DIVIDER, button_hover_color=theme.PANEL_HOVER,
-            dropdown_fg_color=theme.PANEL, dropdown_text_color=theme.FG,
-            dropdown_hover_color=theme.PANEL_HOVER,
-            font=theme.font(10), width=75).pack(side="left", padx=5)
-
-        # ── Progress bar ──────────────────────────────────────────────────────
-        self._progress = widgets.scan_progressbar(
-            parent, fill="x", padx=10, pady=(0, 4))
-
-        # ── Results tree ──────────────────────────────────────────────────────
+        # ── Results ───────────────────────────────────────────────────────────
         self._tree, tree_frame = widgets.results_tree(parent, [
             ("oid",   "OID",   300),
-            ("value", "Value", 380),
-        ])
-        tree_frame.pack(fill="both", expand=True, padx=10, pady=(0, 5))
+            ("value", "Value", 420),
+        ], "Values appear here after a query")
+        tree_frame.pack(fill="both", expand=True, padx=theme.EDGE)
 
         # ── Bottom bar ────────────────────────────────────────────────────────
         bottom = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
-        bottom.pack(side="bottom", before=tree_frame, fill="x", padx=10, pady=(0, 5))
+        bottom.pack(side="bottom", before=tree_frame, fill="x", padx=theme.EDGE, pady=(12, 0))
 
         self._detail = ctk.CTkLabel(
             bottom, text="",
             fg_color="transparent", text_color=theme.FG_DIM,
-            font=theme.font(9), anchor="w")
+            font=theme.font(12), anchor="w")
 
         self._copy_btn = widgets.secondary_button(
             bottom, "Copy", self._copy, state="disabled")
-        self._copy_btn.pack(side="right", padx=(5, 0))
+        self._copy_btn.pack(side="right", padx=(10, 0))
         # Packed last, so a long detail is cut short instead of pushing the buttons out.
         self._detail.pack(side="left", fill="x", expand=True)
 
@@ -187,7 +114,7 @@ class SnmpTab:
         self._query_btn.configure(state="disabled")
         self._copy_btn.configure(state="disabled")
         self._status.configure(
-            text=f"{op} {oid} on {host}...", text_color=theme.WARNING)
+            text=f"{op} {oid} on {host}", text_color=theme.ACCENT)
         for row in self._tree.get_children():
             self._tree.delete(row)
         self._results = []
@@ -234,7 +161,7 @@ class SnmpTab:
         count = len(rows)
         self._status.configure(
             text=(f"WALK incomplete: {count} partial results" if error else
-                  f"✅ {count} result{'s' if count != 1 else ''}"),
+                  f"{count} result{'s' if count != 1 else ''}"),
             text_color=theme.WARNING if error else theme.SUCCESS if count > 0 else theme.FG_DIM)
         if error:
             self._detail.configure(text=error)
@@ -254,7 +181,7 @@ class SnmpTab:
         if sel:
             vals = self._tree.item(sel[0], "values")
             if vals:
-                self._detail.configure(text=f"  {vals[1]}")
+                self._detail.configure(text=vals[1])
 
     def _copy(self):
         if not self._results:
@@ -262,4 +189,4 @@ class SnmpTab:
         lines = ["OID\tValue"]
         for oid, value in self._results:
             lines.append(f"{oid}\t{value}")
-        widgets.copy_to_clipboard(self._root, "\n".join(lines), self._status)
+        widgets.copy_to_clipboard(self._root, "\n".join(lines))

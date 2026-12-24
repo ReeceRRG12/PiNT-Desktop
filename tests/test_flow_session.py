@@ -115,7 +115,7 @@ class FlowSessionTests(unittest.TestCase):
         self.session.add_flow([quick_test()], self.session.generation)
         self.assertEqual(self.session.total_entries(), 5)
         status = self.panel._status.configure.call_args.kwargs["text"]
-        for label in ("1 port scan", "1 IP snapshot", "1 mDNS scan", "2 Flow records"):
+        for label in ("1 switch port", "1 IP snapshot", "1 mDNS scan", "2 Flow records"):
             self.assertIn(label, status)
 
     def test_non_flow_results_preserve_selected_run_and_details(self):

@@ -136,7 +136,7 @@ class PortIdentityTests(unittest.TestCase):
 
     def test_port_tab_shows_and_copies_model_and_port_detail(self):
         tab = PortTab.__new__(PortTab)
-        for name in ("_progress", "status", "scan_btn", "copy_btn", "_help", "_root", "_ql_frame",
+        for name in ("_map", "status", "scan_btn", "copy_btn", "_help", "_root", "_ql_frame",
                      "_btn_frame", "_switch_val", "_port_val", "_port_detail", "_protocol_val",
                      "_model_val", "_ip_val", "_vlan_val"):
             setattr(tab, name, Mock())
@@ -186,8 +186,10 @@ class MonitorCounterTests(unittest.TestCase):
     def tab(self, baseline):
         tab = MonitorTab.__new__(MonitorTab)
         for name in ("_root", "_status", "_link_status_dot", "_speed_val", "_duplex_val", "_iface_val",
-                     "_dropin_val", "_dropout_val", "_errin_val", "_errout_val"):
+                     "_dropin_val", "_dropout_val", "_errin_val", "_errout_val", "_history", "_events",
+                     "_progress"):
             setattr(tab, name, Mock())
+        tab._last, tab._was_up, tab._losses = baseline, None, 0
         tab._state = MagicMock()
         tab._psutil_iface, tab._running, tab._generation = "en9", True, 1
         tab._after_id, tab._baseline = None, baseline
@@ -230,6 +232,18 @@ class MonitorCounterTests(unittest.TestCase):
         self.assertEqual(tab._baseline, (9, 0, 0, 0))
         tab._status.configure.assert_not_called()
 
+    def test_history_marks_what_is_worse_than_the_last_reading(self):
+        tab = self.tab((1, None, 0, 0))
+        for is_up, current in ((True, (1, None, 0, 0)), (True, (2, None, 0, 0)), (True, (2, None, 0, 0)),
+                               (False, (2, None, 0, 0)), (False, None), (None, None), (True, (0, None, 0, 0)),
+                               (True, (0, None, 0, 1)), (False, (0, None, 0, 1))):
+            tab._refresh_ui(1000, "Full", is_up, current, 1)
+        # An adapter that returns starts its counters again, which is not an error.
+        self.assertEqual([call.args[0] for call in tab._history.add.call_args_list],
+                         ["good", "warn", "good", "bad", "bad", "dim", "good", "warn", "bad"])
+        told = [call.kwargs["text"] for call in tab._events.configure.call_args_list]
+        self.assertEqual([text.rpartition(" at ")[0] for text in told], ["Link lost once, last", "Link lost 2 times, last"])
+
 
 class PortScannerReachabilityTests(unittest.TestCase):
     def scan(self, *results):
@@ -263,7 +277,7 @@ class SessionAndMdnsTests(unittest.TestCase):
     def mdns_tab(self, session):
         tab = MdnsTab.__new__(MdnsTab)
         for name in ("_progress", "status", "scan_btn", "export_btn", "copy_btn", "_detail", "_tree",
-                     "_filter_var", "_root"):
+                     "_filter_var", "_root", "toggle_btn"):
             setattr(tab, name, Mock())
         tab._state = SimpleNamespace(session=session, selected_iface="en9",
                                      settings=SimpleNamespace(mdns_timeout=5))
@@ -287,7 +301,7 @@ class SessionAndMdnsTests(unittest.TestCase):
     def test_ip_result_from_before_clear_is_discarded(self):
         session = SessionManager()
         tab = IpTab.__new__(IpTab)
-        tab.status, tab.scan_btn, tab._root, tab._inner = Mock(), Mock(), Mock(), Mock()
+        tab.status, tab.scan_btn, tab._root, tab._inner, tab._progress = (Mock() for _ in range(5))
         tab._inner.winfo_children.return_value = []
         tab._state = SimpleNamespace(session=session, selected_iface="en9")
         with patch("gui.ip_tab.threading.Thread"):

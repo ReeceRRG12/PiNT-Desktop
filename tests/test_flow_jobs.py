@@ -220,7 +220,7 @@ class CallbackTests(unittest.TestCase):
 
     def test_same_cancelled_and_changed_picker(self):
         app = PiNTApp.__new__(PiNTApp)
-        app.root = app._iface_label = Mock()
+        app.root = app._adapter = Mock()
         app._state = SimpleNamespace(selected_iface="en4", adapter_generation=0)
         app._flow_tab, app._monitor_tab, app._arp_tab, app._tap_tab = Mock(), Mock(), Mock(), Mock()
         with patch("pint.get_iface_display"), patch("pint.InterfacePicker") as picker:

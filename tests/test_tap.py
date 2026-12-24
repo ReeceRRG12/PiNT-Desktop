@@ -1,5 +1,6 @@
 """PiNT Tap offline checks. Made-up frames only, with no capture or traffic."""
 
+from dataclasses import replace
 import inspect
 from ipaddress import IPv4Network
 import random
@@ -14,22 +15,26 @@ from scapy.layers.inet import IP, UDP
 from scapy.layers.l2 import Ether
 from zeroconf import DNSAddress, DNSOutgoing, DNSPointer, DNSService, DNSText
 
-from network import tap_listener, tap_packets as packets, tap_state
+from network import flow_path, tap_checks, tap_listener, tap_packets as packets, tap_state
 from network.capture import AdapterError
 from network.flow_path import Snapshot
-from network.tap_packets import Follow, Join, Lead, Query, Reply, parse
+from network.tap_packets import Follow, Join, Lead, Notice, Query, Reply, Sync, parse
+from network.tap_checks import PortScan, StreamCheck
 from network.tap_listener import Link, Listener, find_link
+from network.tap_sdp import describe
 from network.tap_state import TapState
+from network.tap_streams import Flows, Meter, judge, refuse, report, speed, survey, table
 
 MAC = "00005e005309"  # Reserved for documentation.
 HOST = "192.0.2.9"
 
 
-def frame(source, group, protocol, body, *, vlan=None, options=b"", fragment=0, pad=60, mac="001dc1000001"):
+def frame(source, group, protocol, body, *, vlan=None, options=b"", fragment=0, pad=60, mac="001dc1000001",
+          tos=0):
     """Built separately from tap_packets, so one mistake cannot hide in both."""
     words = 5 + len(options) // 4
     last = list(map(int, group.split(".")))
-    header = struct.pack("!BBHHHBBH4s4s", 0x40 | words, 0, words * 4 + len(body), 0, fragment, 1,
+    header = struct.pack("!BBHHHBBH4s4s", 0x40 | words, tos, words * 4 + len(body), 0, fragment, 1,
                          protocol, 0, bytes(map(int, source.split("."))), bytes(last)) + options
     tag = b"" if vlan is None else b"\x81\x00" + struct.pack("!H", vlan)
     return (bytes([1, 0, 0x5E, last[1] & 127, *last[2:]]) + bytes.fromhex(mac) + tag
@@ -56,23 +61,24 @@ def member(source, group="239.255.255.250", kind=0x16, **kw):
 
 
 def sync(source, clock, sender=None, control=0, domain=b"_DFLT", interval=-2, preferred=0,
-         group="224.0.1.129", **kw):
+         group="224.0.1.129", number=0, tos=0xE0, **kw):
     data = bytearray(124)
     data[0:4] = b"\0\1\0\1"
     data[4:4 + len(domain)] = domain
     data[20] = data[21] = 1
     data[22:28] = bytes.fromhex(sender or clock)
+    data[30:32] = struct.pack("!H", number & 0xFFFF)
     data[32] = control
     data[54:60] = bytes.fromhex(clock)
     data[67], data[77], data[83] = 4, preferred, interval & 255
-    return udp(source, group, 319, bytes(data), **kw)
+    return udp(source, group, 319, bytes(data), tos=tos, **kw)
 
 
-def announce(source, clock, sender=None, domain=0, minor=0, interval=1, kind=11, flags=0, **kw):
+def announce(source, clock, sender=None, domain=0, minor=0, interval=1, kind=11, flags=0, number=0, **kw):
     data = bytearray(64)
     data[0], data[1], data[4], data[6] = kind, minor << 4 | 2, domain, flags
     data[20:28] = bytes.fromhex(sender or clock)
-    data[29], data[33] = 1, interval & 255
+    data[29], data[30:32], data[33] = 1, struct.pack("!H", number & 0xFFFF), interval & 255
     data[47], data[48], data[52] = 128, 248, 127
     data[53:61] = bytes.fromhex(clock)
     return udp(source, "224.0.1.129", 320 if kind == 11 else 319, bytes(data), **kw)
@@ -93,6 +99,35 @@ def dante(name, address, identity="", *, ttl=4500, source=None, model="DIOUSB", 
     out.add_answer_at_time(DNSAddress(host, 1, 0x8001, 120, bytes(map(int, address.split(".")))), 0)
     data, = out.packets()
     return udp(source or address, "224.0.0.251", 5353, data, **kw)
+
+
+def rtp(number, source="10.20.0.21", group="239.69.1.20", port=5004, session=b"PiNT", size=288, tos=0xB8, **kw):
+    data = b"\x80\x61" + struct.pack("!HI", number & 0xFFFF, number * 48 & 0xFFFFFFFF) + session + bytes(size)
+    return udp(source, group, port, data, tos=tos, **kw)
+
+
+def mpeg(number, source="10.20.0.40", group="239.1.1.7", port=1234):
+    """Seven MPEG-TS packets, each with a counter from 0 to 15."""
+    data = b"".join(b"\x47\x01\0" + bytes([0x10 | number * 7 + part & 15]) + bytes(184) for part in range(7))
+    return udp(source, group, port, data)
+
+
+STAGE = b"""v=0
+o=- 1311738121 1311738121 IN IP4 10.20.0.21
+s=Stage left
+c=IN IP4 239.69.1.20/32
+t=0 0
+a=clock-domain:PTPv2 0
+m=audio 5004 RTP/AVP 97
+a=rtpmap:97 L24/48000/8
+a=ptime:1
+a=ts-refclk:ptp=IEEE1588-2008:00-1D-C1-FF-FE-00-00-21:0
+"""
+
+
+def sap(text=STAGE, source="10.20.0.21", group="239.255.255.255", first=0x20, kind=b"application/sdp\0", extra=b"", **kw):
+    header = bytes([first, len(extra) // 4, 0x12, 0x34]) + bytes(map(int, source.split("."))) + extra
+    return udp(source, group, 9875, header + kind + text, **kw)
 
 
 A1, B1, C1 = "001dc1000021", "001dc1000022", "001dc1000023"
@@ -140,7 +175,8 @@ class ParseTests(unittest.TestCase):
 
     def test_ptp_version_1_leader_and_follower(self):
         self.assertEqual(parse(sync("10.20.0.21", A1)),
-                         Lead(None, "10.20.0.21", 1, "_DFLT", A1, A1, "Stratum 4", 0.25))
+                         Lead(None, "10.20.0.21", 1, "_DFLT", A1, A1, "Stratum 4", 0.25, 0, 56))
+        self.assertEqual(parse(sync("10.20.0.21", A1, number=65535, tos=0))[8:], (65535, 0))
         self.assertEqual(parse(sync("10.20.0.21", A1, preferred=1)).rank, "Stratum 4, preferred")
         self.assertEqual(parse(sync("10.20.0.21", A1, B1, domain=b"_ALT1", group="224.0.1.130"))[3:6],
                          ("_ALT1", B1, A1))
@@ -156,6 +192,8 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(parse(announce("10.20.0.2", A2, B2, domain=127))[3:6], ("127", B2, A2))
         self.assertEqual(parse(announce("10.20.0.22", A2, B2, kind=1)),
                          Follow(None, "10.20.0.22", 2, "0", B2))
+        self.assertEqual(parse(announce("10.20.0.21", A2, kind=0, number=300, tos=0xB8)),
+                         Sync(None, "10.20.0.21", 2, "0", A2, 300, 46))
 
     def test_alternate_master_is_not_reported_as_a_leader(self):
         self.assertIsNone(parse(announce("10.20.0.21", A2, flags=1)))
@@ -174,6 +212,19 @@ class ParseTests(unittest.TestCase):
         self.assertIsNone(parse(udp("10.20.0.21", packets.MDNS, 5353, question)))
         self.assertIsNone(parse(udp("10.20.0.21", packets.MDNS, 5353, data, sender=40000)))
 
+    def test_announcements_are_read_whatever_their_header_holds(self):
+        for name, data, ended in (("usual", sap(), False), ("ended", sap(first=0x24), True), ("no type", sap(kind=b""), False),
+                                  ("signed", sap(extra=b"\0" * 8), False), ("type in capitals", sap(kind=b"Application/SDP\0"), False)):
+            with self.subTest(name):
+                self.assertEqual(parse(data), Notice(None, "10.20.0.21", ended, STAGE))
+        address = bytes(16)  # An IPv6 sender takes four times the space.
+        self.assertEqual(parse(udp(BOX, "239.255.255.255", 9875, b"\x30\0\x12\x34" + address + STAGE)).text, STAGE)
+        for name, data in (("old version", sap(first=0)), ("compressed", sap(first=0x21)), ("encrypted", sap(first=0x22)),
+                           ("another type", sap(kind=b"text/plain\0")), ("cut short", sap(STAGE[:0], kind=b"")),
+                           ("a length beyond the end", sap(b"", extra=b"")[:42] + b"\x20\xff" + bytes(16))):
+            with self.subTest(name):
+                self.assertIsNone(parse(data))
+
     def test_fragments_and_unrelated_traffic_are_ignored(self):
         self.assertIsNone(parse(query("10.20.0.1", fragment=0x2000)))
         self.assertIsNone(parse(query("10.20.0.1", fragment=5)))
@@ -184,16 +235,24 @@ class ParseTests(unittest.TestCase):
 
     def test_damaged_frames_never_raise(self):
         samples = [query("10.20.0.1"), query("10.20.0.1", 3), member("10.20.0.9"), sync("10.20.0.21", A1, vlan=20),
-                   announce("10.20.0.21", A2), announce("10.20.0.22", A2, kind=1)]
-        rng = random.Random(1)
-        for _ in range(20000):
+                   announce("10.20.0.21", A2), announce("10.20.0.22", A2, kind=1), sap(), rtp(7, vlan=20), mpeg(7)]
+        rng, state = random.Random(1), TapState(0)
+        meters = [Meter(), Meter(5004)]
+        for step in range(20000):
             data = bytearray(rng.choice(samples))
             for _ in range(rng.randint(1, 8)):
                 data[rng.randrange(len(data))] = rng.randrange(256)
-            parse(bytes(data[:rng.randint(0, len(data))]))
+            data = bytes(data[:rng.randint(0, len(data))])
+            event = parse(data)
+            if isinstance(event, (Notice, Sync)):
+                state.add(event, step / 100)
+            for meter in meters:
+                meter.add(data, len(data), step / 100)
+        state.view(201)
         for sample in samples:
             for size in range(len(sample)):
                 parse(sample[:size])
+                packets.stream(sample[:size])
 
     def test_clock_and_dante_ids_reduce_to_the_same_address(self):
         for identity in (A1, A2, "001dc10000210000"):
@@ -295,7 +354,7 @@ class VerdictTests(unittest.TestCase):
         view = Scene().play(0, 134, *streams)
         self.assertEqual(view.verdict.note, "Two leaders are active in one clock domain and no querier has been "
                                             "heard. Check IGMP snooping and the querier on this VLAN.")
-        self.assertEqual(tuple(vars(view.leader).values()), ("2 leaders", "PTPv1, both active for 2 min 14 s", "bad"))
+        self.assertEqual(tuple(vars(view.leader).values()), ("2 leaders", "PTPv1, together for 2 min 14 s", "bad"))
         self.assertEqual(tuple(vars(view.querier).values()), ("None heard", "Listened for 2 min 14 s", "warn"))
         self.assertEqual({row.values[0]: (row.values[3], row.level) for row in view.device_rows}, {
             "Stage-Box-1": ("Leader", "bad"), "FOH-Console": ("Leader", "bad"), "Amp-Rack-A": ("Follower", "")})
@@ -710,6 +769,350 @@ class DeviceTests(unittest.TestCase):
         state.view(41)
 
 
+class DeliveryTests(unittest.TestCase):
+    """How steadily the clock's own messages arrive."""
+
+    def beats(self, start, stop, every=0.25, skip=lambda n: False, late=lambda n: 0, count=lambda n: n, build=None, **kw):
+        build = build or (lambda number: sync(BOX, A1, number=number, **kw))
+        return [(start + n * every + late(n), build(count(n)))
+                for n in range(int((stop - start) / every)) if not skip(n)]
+
+    def hear(self, until, *moments, scene=None, dropped=()):
+        scene = scene or Scene()
+        for now, data in sorted((item for part in moments for item in part), key=lambda item: item[0]):
+            for moment in dropped:
+                if moment - 0.25 < now <= moment:
+                    scene.state.deaf(now)
+            scene.state.add(parse(data), now, 50000 + now)
+        return scene.state.view(until)
+
+    def card(self, view):
+        return view.delivery.value, view.delivery.level
+
+    def test_a_steady_clock(self):
+        view = self.hear(100, self.beats(0, 100))
+        self.assertEqual(vars(view.delivery), {"value": "Steady", "note": "None of 400 messages missed, 4 a second",
+                                               "level": "good"})
+        self.assertEqual((set(view.beats), len(view.beats)), ({"good"}, 50))
+        row, = view.clock_rows
+        self.assertEqual((row.values[-2:], row.level), (("0 of 400", "CS7 (56)"), "good"))
+
+    def test_nothing_is_claimed_before_there_is_enough_to_judge(self):
+        self.assertEqual(self.card(self.hear(5, [])), ("Nothing to measure", "dim"))
+        self.assertEqual(self.card(self.hear(4, self.beats(0, 4))), ("Measuring", "dim"))
+
+    def test_missing_messages_are_counted_from_their_numbers(self):
+        for skip, value, level in ((lambda n: n == 100, "Steady", "good"), (lambda n: n in (300, 700), "2 missed", "warn"),
+                                   (lambda n: n % 40 == 7, "29 missed", "bad")):
+            view = self.hear(290, self.beats(0, 290, skip=skip))
+            with self.subTest(value):
+                self.assertEqual(self.card(view), (value, level))
+                self.assertEqual(view.clock_rows[0].level, "good" if level == "good" else "warn")
+        self.assertEqual(view.delivery.note, "29 of 1,160 PTPv1 messages were sent but never arrived")
+        self.assertEqual(self.hear(290, self.beats(0, 290, skip=lambda n: n == 100)).delivery.note,
+                         "1 of 1,160 messages missed, 4 a second")
+
+    def test_what_only_looks_like_loss_is_not_counted(self):
+        beats = self.beats
+        cases = {
+            "the number starts again from 0": beats(0, 100, count=lambda n: n + 65400),
+            "the clock restarts": beats(0, 100, count=lambda n: n if n < 200 else n + 9000),
+            "the clock restarts from 0": beats(0, 100, count=lambda n: n + 500 if n < 200 else n - 200),
+            "it counts in twos": beats(0, 100, count=lambda n: n * 2),
+            "every message arrives twice": beats(0, 100) + [(when + 0.001, data) for when, data in beats(0, 100)],
+            "two swap places": beats(0, 100, late=lambda n: 0.26 if n == 200 else 0),
+        }
+        for name, moments in cases.items():
+            with self.subTest(name):
+                view = self.hear(100, moments)
+                self.assertIn("None of ", view.delivery.note)
+                self.assertNotIn("bad", view.beats)
+                self.assertEqual(view.clock_rows[0].level, "good")
+
+    def test_packets_this_computer_dropped_are_not_blamed_on_the_network(self):
+        gap = lambda n: 200 <= n < 210
+        self.assertEqual(self.card(self.hear(100, self.beats(0, 100, skip=gap))), ("10 missed", "bad"))
+        view = self.hear(100, self.beats(0, 100, skip=gap), dropped=(52.5,))
+        self.assertEqual(self.card(view), ("Steady", "good"))
+
+    def test_a_late_message_is_uneven_not_lost(self):
+        held = lambda n: max(0, 51.65 - n / 4) + n / 10000 if 200 <= n < 207 else 0  # Six then arrive together.
+        view = self.hear(100, self.beats(0, 100, late=held))
+        self.assertEqual(self.card(view), ("Uneven", "warn"))
+        self.assertIn("None of 400 messages missed, but one came 1.9 s after the last. Usually 4 a second", view.delivery.note)
+
+    def test_an_unmarked_dante_clock_is_a_prompt_to_check_not_a_fault(self):
+        view = self.hear(100, self.beats(0, 100, tos=0))
+        self.assertEqual(self.card(view), ("Steady, no priority", "warn"))
+        self.assertIn("check QoS unless a computer is leading", view.delivery.note)
+        self.assertEqual(view.clock_rows[0].values[-1], "None")
+        # The rule is Dante's, so it says nothing about PTPv2.
+        aes67 = self.beats(0, 100, build=lambda n: announce(BOX, A2, kind=0, number=n)), [
+            (n, announce(BOX, A2)) for n in range(100)]
+        self.assertEqual(self.card(self.hear(100, *aes67)), ("Steady", "good"))
+
+    def test_a_fault_that_has_been_fixed_drops_out(self):
+        scene = Scene()
+        self.assertEqual(self.card(self.hear(60, self.beats(0, 60, skip=lambda n: n % 10 == 9), scene=scene)), ("23 missed", "bad"))
+        later = self.beats(60, 361, count=lambda n: n + 240)
+        self.assertEqual(self.card(self.hear(361, later, scene=scene)), ("Steady", "good"))
+
+    def test_the_worst_clock_is_the_one_shown(self):
+        view = self.hear(100, self.beats(0, 100), self.beats(0, 100, skip=lambda n: n % 20 == 13, build=lambda n: sync(
+            DESK, B1, domain=b"_ALT1", group="224.0.1.130", number=n)))
+        self.assertEqual(self.card(view), ("20 missed", "bad"))
+        self.assertIn("PTPv1 _ALT1 messages", view.delivery.note)
+
+    def test_the_history_shows_when_the_clock_was_silent(self):
+        scene = Scene()
+        self.hear(40, self.beats(10, 40, skip=lambda n: n == 60), scene=scene)
+        history = lambda now: "".join(level[0] for level in scene.state.view(now).beats)
+        self.assertEqual(history(60), "ddddd" + "ggggggg" + "w" + "ggggggg" + "b" * 10)
+        # It keeps the last ten minutes.
+        self.assertEqual(history(620), "gg" + "w" + "ggggggg" + "b" * 290)
+        # A slow clock can miss a step without a fault.
+        self.assertEqual(set(self.hear(60, self.beats(0, 60, every=4)).beats), {"good", "dim"})
+
+
+class AnnouncementTests(unittest.TestCase):
+    """Streams that devices announce through SAP."""
+
+    def test_an_aes67_stream(self):
+        identity, (stream,) = describe(STAGE)
+        self.assertEqual(identity, ("-", "1311738121", "10.20.0.21"))
+        self.assertEqual(tuple(stream), ("Stage left", "239.69.1.20", 5004, "10.20.0.21",
+                                         "L24, 48 kHz, 8 ch, 1 ms", "001dc1fffe000021"))
+
+    def test_a_video_session_with_several_streams(self):
+        _, streams = describe(b"""v=0\r\no=cam 5 6 IN IP4 10.20.0.70\r\ns=Camera 1\r\nt=0 0\r\n\
+a=ts-refclk:ptp=IEEE1588-2008:00-1d-c1-ff-fe-00-00-22:127\r\n\
+m=video 20000 RTP/AVP 96\r\nc=IN IP4 239.10.1.1/64\r\na=source-filter: incl IN IP4 239.10.1.1 10.20.0.71\r\n\
+a=rtpmap:96 raw/90000\r\na=fmtp:96 sampling=YCbCr-4:2:2; width=1920; height=1080; exactframerate=30000/1001; depth=10; interlace\r\n\
+a=mid:primary\r\nm=audio 20002/1 RTP/AVP 10 96\r\nc=IN IP4 239.10.1.2/64\r\n""")
+        self.assertEqual([tuple(stream) for stream in streams], [
+            ("Camera 1, primary", "239.10.1.1", 20000, "10.20.0.71", "Raw video, 1920×1080i, 29.97 fps", "001dc1fffe000022"),
+            ("Camera 1, audio", "239.10.1.2", 20002, "10.20.0.70", "L16, 44.1 kHz, 2 ch", "001dc1fffe000022")])
+
+    def test_what_is_missing_or_odd_is_left_out(self):
+        swap = lambda old, new: describe(STAGE.replace(old, new))[1]
+        self.assertEqual(swap(b"s=Stage left", b"s= ")[0].name, "Unnamed stream")
+        self.assertEqual(swap(b"L24/48000/8", b"L24/48000")[0].format, "L24, 48 kHz, 1 ch, 1 ms")
+        self.assertEqual(swap(b"a=ptime:1", b"a=ptime:a while")[0].format, "L24, 48 kHz, 8 ch")
+        self.assertEqual(swap(b"a=rtpmap:97 L24/48000/8", b"")[0].format, "Audio")
+        self.assertEqual(swap(b"00-1D-C1-FF-FE-00-00-21", b"traceable")[0].clock, "")
+        self.assertEqual(swap(b"Stage left", b"Stage\x1b[31m\xe2\x80\xae \xff" + b"x" * 500)[0].name, "Stage [31m \ufffd" + "x" * 52)
+        for old, new in ((b"239.69.1.20/32", b"192.0.2.1"), (b"IP4 239.69.1.20/32", b"IP6 ff3e::1"), (b"audio 5004", b"audio 0"),
+                         (b"audio 5004", b"audio 65536"), (b"audio 5004", b"audio 5_004"), (b"m=audio 5004 RTP/AVP 97", b"m=audio"),
+                         (b"c=IN IP4 239.69.1.20/32", b""), (b"o=-", b"p=-")):
+            with self.subTest(new):
+                self.assertEqual(swap(old, new), ())
+        self.assertEqual(len(describe(STAGE + STAGE[STAGE.index(b"m="):] * 500)[1]), 16)
+
+    def test_damaged_descriptions_never_raise(self):
+        rng = random.Random(3)
+        for _ in range(4000):
+            data = bytearray(STAGE)
+            for _ in range(rng.randint(1, 8)):
+                data[rng.randrange(len(data))] = rng.randrange(256)
+            describe(bytes(data[:rng.randint(0, len(data))]))
+
+    def test_each_stream_is_compared_with_the_leader_heard_here(self):
+        heard = lambda *others: Scene().play(0, 60, (30, sap()), *others).streams
+        self.assertEqual([(item.clock, item.level) for item in heard()], [("Leader not heard", "")])
+        for others, clock, level in ((((1, announce(BOX, A2)),), "Matches the leader", ""),
+                                     (((1, announce(DESK, B2)),), "Different leader", "warn"),
+                                     (((1, announce(DESK, B2)), (1, announce(BOX, A2, domain=5))), "Matches the leader", ""),
+                                     (((1, sync(BOX, A1)), (1, announce(DESK, B2, vlan=20))), "Leader not heard", "")):
+            with self.subTest(clock):
+                self.assertEqual([(item.clock, item.level) for item in heard(*others)], [(clock, level)])
+        plain = STAGE[:STAGE.index(b"a=ts-refclk")]
+        self.assertEqual(Scene().play(0, 60, (30, sap(plain)), (1, announce(BOX, A2))).streams[0].clock, "Not stated")
+
+    def test_senders_are_named_and_streams_can_change_or_end(self):
+        scene = Scene()
+        item, = scene.play(0, 60, (30, sap()), *NAMES).streams
+        self.assertEqual((item.stream.sender, item.ago), ("Stage-Box-1", 0))
+        item, = scene.play(61, 61, (1, sap(STAGE.replace(b"1311738121 IN", b"1311738122 IN").replace(b"left", b"right")))).streams
+        self.assertEqual(item.stream.name, "Stage right")
+        other = STAGE.replace(b"1311738121 13", b"7 13").replace(b"Stage left", b"Announcer")
+        self.assertEqual([item.stream.name for item in scene.play(62, 62, (1, sap(other))).streams], ["Announcer", "Stage right"])
+        self.assertEqual([item.stream.name for item in scene.play(63, 90, (99, sap(b"o=- 1311738121 9 IN IP4 10.20.0.21\n", first=0x24))).streams],
+                         ["Announcer"])
+
+    def test_a_flood_of_announcements_stays_within_a_fixed_limit(self):
+        state = TapState(0)
+        for number in range(3000):
+            state.add(parse(sap(STAGE.replace(b"1311738121", str(number).encode()))), number / 100)
+        self.assertEqual(len(state.view(31).streams), 512)
+
+
+class StreamTests(unittest.TestCase):
+    """Counting and judging the packets of a stream."""
+
+    def judge(self, frames, port=None, seconds=10, **kw):
+        meter = Meter(port)
+        frames = sorted(((item[0], order, item[1]) for order, item in enumerate(frames)), key=lambda item: item[:2])
+        meter.mpeg = kw.pop("mpeg", False)
+        for when, _, data in frames:
+            meter.add(data, len(data), 1000 + when)
+        found = judge(meter, "239.69.1.20", seconds, **kw)
+        return found.card.value, found.card.level, found.card.note, {name: (value, more) for name, value, more in found.facts}
+
+    steady = [(n / 500, rtp(65000 + n)) for n in range(5000)]
+
+    def test_a_stream_that_arrives_in_full(self):
+        value, level, note, facts = self.judge(self.steady, delay=0.041)
+        self.assertEqual((value, level, note), ("Arriving cleanly", "good", "No packets were lost in 10 s."))
+        self.assertEqual(facts, {"Rate": ("1.37 Mbps", "500 packets/s"), "Lost": ("None", "of 5,000 packets"),
+                                 "Longest gap": ("2.0 ms", "between packets"), "Priority mark": ("EF (46)", "DSCP"),
+                                 "First packet": ("41 ms", "after asking"), "Sent by": ("10.20.0.21", "to port 5004")})
+        value, _, note, facts = self.judge(self.steady, already=True)
+        self.assertEqual((value, facts["First packet"][0]), ("Arriving cleanly", "Already here"))
+        self.assertIn("Either a program on this computer uses it, or the switch sends it to every port.", note)
+
+    def test_lost_packets_are_counted_from_their_numbers(self):
+        value, level, note, facts = self.judge([item for n, item in enumerate(self.steady) if n % 500 != 9])
+        self.assertEqual((value, level, facts["Lost"]), ("Losing packets", "bad", ("10", "of 5,000 packets")))
+        self.assertTrue(note.startswith("10 of 5,000 packets (0.2%) never arrived. Check the ports along the path"), note)
+        self.assertNotIn("cable", note)
+        self.assertIn("reported 12 receive errors, so try another cable first",
+                      self.judge(self.steady[:9] + self.steady[10:], errors=12)[2])
+
+    def test_loss_is_not_judged_when_this_computer_fell_behind(self):
+        lossy = self.steady[:9] + self.steady[20:]
+        value, level, note, facts = self.judge(lossy, missed=11)
+        self.assertEqual((value, level, facts["Lost"][0]), ("PiNT could not keep up", "warn", "Unknown"))
+        self.assertIn("does not say whether it dropped any itself", self.judge(lossy, missed=None)[2])
+        self.assertEqual(self.judge(self.steady, missed=None)[0], "Arriving cleanly")
+
+    def test_what_only_looks_like_loss_is_not_called_loss(self):
+        steady = self.steady
+        swapped = [*steady[:50], (steady[50][0], steady[52][1]), steady[51], (steady[52][0], steady[50][1]), *steady[53:]]
+        jumped = steady[:2000] + [(when, rtp(n + 9000)) for n, (when, _) in enumerate(steady[2001:])]
+        cases = (("out of order", swapped, "Arriving cleanly", "None"), ("a restart", jumped, "The source started again", "None"),
+                 ("two copies", steady + steady, "Packets arrive more than once", "None"),
+                 ("a second session from one sender", steady + [(n / 100, rtp(n * 7, session=b"else")) for n in range(300)],
+                  "Arriving cleanly", "None"))
+        for name, frames, value, lost in cases:
+            with self.subTest(name):
+                found = self.judge(frames)
+                self.assertEqual((found[0], found[3]["Lost"][0]), (value, lost))
+
+    def test_gaps_in_time_are_judged_apart_from_loss(self):
+        pause = lambda seconds: self.steady[:2000] + [(when + seconds, data) for when, data in self.steady[2000:]]
+        self.assertEqual(self.judge(pause(0.3))[:2], ("Arriving in bursts", "warn"))
+        self.assertEqual(self.judge(pause(1.5))[:2], ("The stream was interrupted", "bad"))
+        value, _, note, facts = self.judge(self.steady[:2000], quiet=6.0)  # It stopped and stayed stopped.
+        self.assertEqual((value, facts["Longest gap"][0]), ("The stream was interrupted", "6.0 s"))
+
+    def test_two_senders_to_one_address_and_port(self):
+        rival = [(n / 100, rtp(n, source="10.20.0.99", session=b"else")) for n in range(1000)]
+        value, level, note, facts = self.judge(self.steady + rival)
+        self.assertEqual((value, level), ("2 devices send to this address", "bad"))
+        self.assertIn("10.20.0.21 and 10.20.0.99 send to 239.69.1.20:5004", note)
+        # Reports on the port above are part of the stream, and another port can carry another stream.
+        reports = [(n, rtp(n, source="10.20.0.99", port=5005)) for n in range(10)]
+        self.assertEqual(self.judge(self.steady + reports)[0], "Arriving cleanly")
+        self.assertEqual(self.judge(self.steady + rival + reports, port=5005)[3]["Sent by"], ("10.20.0.99", "to port 5005"))
+
+    def test_streams_without_packet_numbers_are_not_called_clean(self):
+        noise = random.Random(1)
+        for name, first in (("looks like RTP at first", 0x90), ("nothing like RTP", 0x20)):
+            frames = [(n / 100, udp(BOX, "239.255.1.1", 4321, bytes([first]) + noise.randbytes(300))) for n in range(1000)]
+            with self.subTest(name):
+                value, level, note, facts = self.judge(frames)
+                self.assertEqual((value, level, facts["Lost"]), ("Arriving", "", ("Unknown", "")))
+                self.assertIn("loss cannot be counted", note)
+
+    def test_mpeg_ts_is_counted_from_its_own_numbers(self):
+        frames = [(n / 100, mpeg(n)) for n in range(1000)]
+        self.assertEqual(self.judge(frames)[:2], ("Arriving cleanly", "good"))
+        value, _, note, facts = self.judge([item for n, item in enumerate(frames) if n % 200 != 9])
+        self.assertEqual((value, facts["Lost"]), ("Losing packets", ("5", "numbering breaks")))
+
+    def test_fragments_count_towards_the_rate_of_their_stream(self):
+        whole, tail = rtp(1, size=1300, fragment=0x2000), frame(BOX, "239.69.1.20", 17, bytes(1300), fragment=160)
+        flows, meter = Flows(), Meter(5004)
+        for data in (whole, tail, tail):
+            flows.add(data, len(data))
+            meter.add(data, len(data), 1)
+        flow, = flows.found(1)
+        self.assertEqual((flow.port, flow.bits), (5004, 8 * (len(whole) + 2 * len(tail))))
+        self.assertEqual([sender.octets for sender in meter.senders.values()], [flow.bits / 8])
+
+    def test_floods_of_senders_stay_within_fixed_limits(self):
+        flows, meter = Flows(), Meter()
+        for number in range(9000):
+            data = rtp(1, source=f"10.{number >> 8}.{number & 255}.1")
+            flows.add(data, len(data))
+            meter.add(data, len(data), 1)
+        self.assertEqual((len(flows.found(5)), len(meter.senders)), (4096, 64))
+        self.assertEqual(len(survey(flows.found(5), 5, 0, 1000).flows), 200)
+
+    def scan(self, *frames, seconds=5, missed=0, link=1000):
+        flows = Flows()
+        for data in frames:
+            flows.add(data, len(data))
+        return survey(flows.found(seconds), seconds, missed, link)
+
+    def test_a_scan_leaves_out_what_every_network_carries(self):
+        found = self.scan(rtp(1), sync(BOX, A1), sap(), udp(BOX, "224.0.0.251", 5353, b"x"), udp(BOX, "239.255.255.250", 1900, b"x"),
+                          query("10.20.0.1"), b"\0" * 60)
+        self.assertEqual([flow.group for flow in found.flows], ["239.69.1.20"])
+        self.assertEqual((found.card.value, found.card.level), ("1 stream arrives at this port, Under 1 kbps", ""))
+
+    def test_a_scan_sums_up_what_reaches_the_port(self):
+        busy = [rtp(n, size=1200) for n in range(6000)] + [rtp(n, group="239.255.4.5", port=4321, source=AMP) for n in range(900)]
+        found = self.scan(*busy)
+        self.assertEqual((found.card.value, found.card.level), ("2 streams arrive at this port, 12.5 Mbps", "warn"))
+        self.assertIn("check that IGMP snooping is on", found.card.note)
+        self.assertEqual({name: value for name, value, _ in found.facts}, {
+            "Streams": "2", "Multicast": "12.5 Mbps", "Share of the link": "1%", "Missed by PiNT": "None"})
+        self.assertIn("the real rates are higher", self.scan(*busy, missed=44).card.note)
+        facts = {name: value for name, value, _ in self.scan(missed=None, link=0).facts}
+        self.assertEqual((facts["Missed by PiNT"], facts["Share of the link"], facts["Multicast"]), ("Unknown", "Unknown", "None"))
+        self.assertEqual(self.scan().card.value, "No streams arrive at this port")
+
+    def test_the_table_joins_what_is_announced_with_what_arrives(self):
+        announced = Scene().play(0, 60, (30, sap()), (30, sap(STAGE.replace(b"239.69.1.20", b"239.69.9.9").replace(b"left", b"right"),
+                                                              source=DESK)), *NAMES).streams
+        rows = lambda flows: [(row.values[0], row.values[1], row.values[2], row.values[4], row.level) for row in table(announced, flows)]
+        self.assertEqual(rows(None), [("Stage left", "239.69.1.20:5004", "Stage-Box-1", "", ""),
+                                      ("Stage right", "239.69.9.9:5004", "Stage-Box-1", "", "")])
+        found = self.scan(*[rtp(n) for n in range(5000)], rtp(1, port=5005), *[rtp(n, group="239.1.1.1", source=DESK) for n in range(40)],
+                          *[rtp(n, group="239.1.1.1", source=AMP) for n in range(50)], udp(AMP, "239.255.4.5", 4321, bytes(900)),
+                          rtp(1, vlan=20))
+        self.assertEqual(rows(found.flows), [
+            ("Stage left", "239.69.1.20:5004", "Stage-Box-1", "2.74 Mbps", ""),
+            ("Stage right", "239.69.9.9:5004", "Stage-Box-1", "No", ""),
+            ("Not announced", "239.1.1.1:5004", "10.20.0.23, 10.20.0.22", "49 kbps", "warn"),
+            ("Not announced", "239.255.4.5:4321", "10.20.0.23", "2 kbps", ""),
+            ("Not announced", "239.69.1.20:5004", "10.20.0.21", "Under 1 kbps", "")])
+        self.assertEqual([row.values[3] for row in table(announced, found.flows)][2:], ["Unknown", "Dante audio", "Unknown"])
+        # A ticket has no column headings, so there each value says what it is.
+        self.assertEqual(report(table(announced, found.flows), None)[1:], [
+            "Streams: 5",
+            "  Stage left, 239.69.1.20:5004, from Stage-Box-1, L24, 48 kHz, 8 ch, 1 ms, arriving at 2.74 Mbps, "
+            "clock: leader not heard, announced 0 s ago",
+            "  Stage right, 239.69.9.9:5004, from Stage-Box-1, L24, 48 kHz, 8 ch, 1 ms, not arriving at this port, "
+            "clock: leader not heard, announced 0 s ago",
+            "  Not announced, 239.1.1.1:5004, from 10.20.0.23, 10.20.0.22, format unknown, arriving at 49 kbps",
+            "  Not announced, 239.255.4.5:4321, from 10.20.0.23, Dante audio, arriving at 2 kbps",
+            "  Not announced, 239.69.1.20:5004, from 10.20.0.21, format unknown, arriving at under 1 kbps, VLAN 20"])
+
+    def test_addresses_that_cannot_be_checked(self):
+        self.assertEqual(refuse("239.69.1.20"), "")
+        for address, words in (("192.0.2.1", "Enter a multicast address"), ("239.1.1", "Enter a multicast address"),
+                               ("ff02::1", "Enter a multicast address"), ("224.0.0.251", "to every port"),
+                               ("224.0.1.129", "PiNT uses this address itself"), ("232.1.2.3", "source-specific")):
+            with self.subTest(address):
+                self.assertIn(words, refuse(address))
+
+    def test_speeds_read_naturally(self):
+        self.assertEqual([speed(bits) for bits in (0, 999, 1000, 999_400, 999_600, 9_400_000, 99_990_000, 940e6, 1e9, 2.5e9)],
+                         ["Under 1 kbps", "Under 1 kbps", "1 kbps", "999 kbps", "1 Mbps", "9.4 Mbps", "100 Mbps", "940 Mbps", "1 Gbps", "2.5 Gbps"])
+
+
 class ReportTests(unittest.TestCase):
     def test_report_reads_as_plain_text(self):
         view = Scene().play(0, 134, (1, sync(BOX, A1)), (1, sync(DESK, B1)), *NAMES)
@@ -718,7 +1121,8 @@ class ReportTests(unittest.TestCase):
                      "Result: Likely multicast fault", "  None heard. Listened for 2 min 14 s",
                      "  Multicast filtering: No IGMPv2 joins heard. This is normal with IGMP snooping on, "
                      "but it does not prove that multicast is being filtered.",
-                     "  PTPv1: Stage-Box-1, 10.20.0.21, Stratum 4, 0 followers, Conflict, active for 2 min 14 s, 00:1d:c1:00:00:21",
+                     "  PTPv1: Stage-Box-1, 10.20.0.21, Stratum 4, 0 followers, Conflict, active for 2 min 14 s, 00:1d:c1:00:00:21, "
+                     "priority mark CS7 (56)",
                      "Dante devices: 3", "  Amp-Rack-A, 10.20.0.23, Audinate DIOUSB, Not heard",
                      "This shows what one switch port could hear, not the whole network."):
             self.assertIn(line, text.splitlines())
@@ -745,7 +1149,8 @@ class PretendSocket:
         return []
 
     def recv_raw(self):
-        return None, self.waiting.pop(0)[1], 0
+        when, data = self.waiting.pop(0)
+        return None, data, when
 
     def send(self, data):
         if not self.works:
@@ -785,10 +1190,10 @@ class ListenerTests(unittest.TestCase):
     def times(sock, what, group=packets.PTP_GROUPS[0]):
         return [when for when, kind, target in sock.sent if (kind, target) == (what, group)]
 
-    def test_joins_every_ptp_group_twice_then_each_minute_and_never_leaves(self):
+    def test_joins_every_group_twice_then_each_minute_and_never_leaves(self):
         sock = PretendSocket(until=130)
         listener, view = self.run_with(sock)
-        for group in packets.PTP_GROUPS:
+        for group in packets.PTP_GROUPS + packets.SAP_GROUPS:
             self.assertEqual(self.times(sock, "join", group), [0, 1, 61, 121])
         self.assertEqual([item for item in sock.sent if item[1] == "leave"], [])
         self.assertEqual((listener.message, listener.link.name), ("", "en7"))
@@ -896,6 +1301,115 @@ class ListenerTests(unittest.TestCase):
         self.assertEqual((sock.sent, sock.closed, listener.view()), ([], True, None))
 
 
+class CheckTests(unittest.TestCase):
+    """The two stream checks, on a pretend adapter and clock."""
+
+    GROUP = "239.69.1.20"
+
+    def setUp(self):
+        self.errors = lambda: 0
+        self.snapshot = self.enterContext(patch.object(tap_checks, "snapshot", side_effect=lambda name: Snapshot(
+            name, speed_mbps=1000, counters={"errin": self.errors()})))
+
+    def run_with(self, check, sock, link=ListenerTests.link):
+        sock.at_end = sock.at_end or (lambda: self.fail("The check did not end by itself"))
+        with patch.object(tap_checks, "monotonic", side_effect=lambda: sock.now), patch.object(
+                tap_listener, "monotonic", side_effect=lambda: sock.now), patch.object(
+                type(check), "_open", return_value=(link, sock)):
+            check._run()
+        self.assertFalse(check.running)
+        self.assertTrue(sock.closed)
+        return check.view()
+
+    def stream(self, start, stop, every=0.05, skip=lambda n: False, **kw):
+        return [(start + n * every, rtp(n, **kw)) for n in range(int((stop - start) / every)) if not skip(n)]
+
+    def test_a_scan_only_listens_and_ends_by_itself(self):
+        sock = PretendSocket(self.stream(0, 5) + self.stream(0, 5, group="239.255.4.5", port=4321, source=AMP), until=20)
+        found = self.run_with(PortScan("en7"), sock)
+        self.assertEqual((sock.sent, round(sock.now)), ([], 5))
+        self.assertEqual((found.card.value, found.share), ("2 streams arrive at this port, 108 kbps", None))
+        self.assertEqual({(flow.group, flow.port) for flow in found.flows}, {(self.GROUP, 5004), ("239.255.4.5", 4321)})
+
+    def test_a_stream_that_is_not_here_is_joined_measured_and_left(self):
+        sock = PretendSocket(self.stream(1.4, 30), until=30)
+        found = self.run_with(StreamCheck("en7", self.GROUP), sock)
+        self.assertEqual([item[1:] for item in sock.sent], [("join", self.GROUP), ("leave", self.GROUP)])
+        self.assertEqual((sock.sent[0][0], round(sock.sent[1][0])), (1, 12))
+        facts = {name: value for name, value, _ in found.facts}
+        self.assertEqual((found.card.value, found.card.level, facts["Lost"]), ("Arriving cleanly", "good", "None"))
+        self.assertNotEqual(facts["First packet"], "Already here")
+
+    def test_a_stream_already_here_is_never_joined_or_left(self):
+        sock = PretendSocket(self.stream(0, 30, skip=lambda n: n == 200), until=30)
+        found = self.run_with(StreamCheck("en7", self.GROUP), sock)
+        self.assertEqual(sock.sent, [])
+        self.assertEqual((found.card.value, dict((name, value) for name, value, _ in found.facts)["First packet"]),
+                         ("Losing packets", "Already here"))
+
+    def test_nothing_arriving_is_explained_and_the_group_is_still_left(self):
+        sock = PretendSocket(self.stream(0, 30, port=6000), until=30)  # Another port is not what was asked for.
+        found = self.run_with(StreamCheck("en7", self.GROUP, 5004), sock)
+        self.assertEqual([(round(when), what) for when, what, _ in sock.sent], [(1, "join"), (2, "join"), (6, "leave")])
+        self.assertEqual((found.card.value, found.card.level), ("Nothing arrived", "warn"))
+        self.assertIn("asked for 239.69.1.20:5004 and waited 5 s", found.card.note)
+
+    def test_a_stream_that_goes_quiet_again(self):
+        sock = PretendSocket(self.stream(1.4, 1.6), until=30)
+        self.assertEqual(self.run_with(StreamCheck("en7", self.GROUP), sock).card.value, "The stream stopped")
+        self.assertEqual(sock.sent[-1][1], "leave")
+        sock = PretendSocket(self.stream(0, 6), until=30)
+        self.assertEqual(self.run_with(StreamCheck("en7", self.GROUP), sock).card.value, "The stream was interrupted")
+
+    def test_only_errors_during_the_check_count(self):
+        sock = PretendSocket(self.stream(0, 30, skip=lambda n: n == 200), until=30)
+        self.errors = lambda: 100 if sock.now < 5 else 107
+        self.assertIn("reported 7 receive errors", self.run_with(StreamCheck("en7", self.GROUP), sock).card.note)
+
+    def test_windows_files_speed_and_errors_under_another_name(self):
+        """A capture there opens \\Device\\NPF_{...}, but the adapter's own figures belong to "Ethernet"."""
+        link = replace(ListenerTests.link, name="\\Device\\NPF_{01234567-89AB-CDEF-0123-456789ABCDEF}")
+        self.snapshot.side_effect = flow_path.snapshot
+        with patch.object(flow_path.sys, "platform", "win32"), patch.object(
+                flow_path, "_windows_alias", return_value="Ethernet"), patch.multiple(
+                flow_path.psutil, net_if_addrs=Mock(return_value={"Ethernet": []}),
+                net_if_stats=Mock(return_value={"Ethernet": SimpleNamespace(isup=True, speed=1000, duplex=2)}),
+                net_io_counters=Mock(return_value={"Ethernet": SimpleNamespace(errin=7)})):
+            found = self.run_with(PortScan(link.name), PretendSocket(self.stream(0, 5), until=20), link)
+            self.assertEqual(tap_checks._errors(link.name), 7)
+        self.assertIn(("Share of the link", "0%", "of 1 Gbps"), found.facts)
+
+    def test_stopping_part_way_leaves_and_shows_no_result(self):
+        for stop_at, sent in ((0.5, []), (3, ["join", "join", "leave"])):
+            check = StreamCheck("en7", self.GROUP)
+            sock = PretendSocket(until=stop_at, at_end=check.stop)
+            found = self.run_with(check, sock)
+            with self.subTest(stop_at):
+                self.assertEqual([item[1] for item in sock.sent], sent)
+                self.assertEqual((found.card.value, found.facts, check.message), ("Stopped", (), ""))
+        check = PortScan("en7")
+        found = self.run_with(check, PretendSocket(self.stream(0, 5), until=2, at_end=check.stop))
+        self.assertEqual((found.card.value, found.flows), ("Stopped", None))
+
+    def test_a_failure_part_way_still_leaves_and_says_why(self):
+        sock = PretendSocket(until=3)
+        sock.at_end = Mock(side_effect=OSError("The adapter went away"))
+        found = self.run_with(StreamCheck("en7", self.GROUP), sock)
+        self.assertEqual([item[1] for item in sock.sent], ["join", "join", "leave"])
+        self.assertEqual((found.card.value, found.card.level), ("Could not check", "warn"))
+        self.assertIn("The adapter went away", found.card.note)
+
+    def test_progress_only_moves_forward(self):
+        check, seen = StreamCheck("en7", self.GROUP), []
+        sock = PretendSocket(self.stream(1.4, 30), until=30)
+        waited = sock.select
+        sock.select = lambda sockets, remain: seen.append(check.view().share) or waited(sockets, remain)
+        self.run_with(check, sock)
+        self.assertEqual(seen, sorted(seen))
+        self.assertGreater(seen[-1], 0.95)
+        self.assertLess(seen[-1], 1)
+
+
 class AdapterTests(unittest.TestCase):
     def test_link_uses_the_adapters_own_address_and_netmask(self):
         rows = {"en7": [SimpleNamespace(family=tap_listener.socket.AF_INET, address="192.0.2.9",
@@ -904,6 +1418,12 @@ class AdapterTests(unittest.TestCase):
                 "en7", ("169.254.9.9", "192.0.2.9", "fe80::1%4"), True, mac=MAC)), patch.object(
                 tap_listener.psutil, "net_if_addrs", return_value=rows):
             self.assertEqual(find_link("en7"), Link("en7", MAC, "192.0.2.9", IPv4Network("192.0.2.0/24")))
+            # PiNT also needs the real address to leave this computer's own joins out of the filtering check.
+            with patch.object(tap_listener.adapters, "real_mac", side_effect=["00:00:5E:00:53:02", ""]) as real:
+                self.assertEqual(find_link("en7").mac, "00005e005302")
+                real.assert_called_with("en7", MAC)
+                with self.assertRaisesRegex(AdapterError, "hiding"):
+                    find_link("en7")
 
     def test_adapter_without_a_link_address_or_mac_is_refused(self):
         for snap in (Snapshot(), Snapshot("en7", ("192.0.2.9",), False, mac=MAC),

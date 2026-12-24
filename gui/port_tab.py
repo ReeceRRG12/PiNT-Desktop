@@ -4,15 +4,15 @@ import webbrowser
 import customtkinter as ctk
 from gui import theme, widgets
 from gui.desktop import launch_terminal, management_address
+from gui.link_map import LinkMap
 from network.flow_path import snapshot
 
 
 class PortTab:
     """
-    Port ID tab — listens for LLDP/CDP to identify the connected switch port.
-    Shows a card grid of fields that populate once a switch is detected.
-    Shows quick-launch buttons (SSH, Telnet, HTTP, HTTPS) once a management IP
-    is detected.
+    Port ID: listens for LLDP and CDP to name the switch port at the other end of the cable.
+    A diagram shows the cable, and cards below it fill in once the switch is heard.
+    Buttons for SSH, Telnet, HTTP and HTTPS appear with a management address.
     """
 
     def __init__(self, parent, root, app_state):
@@ -22,99 +22,93 @@ class PortTab:
         self._build(parent)
 
     def _build(self, parent):
-        widgets.description(parent,
-            "Identify the switch and port behind your Ethernet connection. "
-            "Listen for LLDP and CDP announcements from the connected switch.")
+        widgets.description(parent, "Names the switch and port at the other end of your Ethernet cable, "
+                                    "from the LLDP or CDP announcements that managed switches send.")
 
         toolbar = ctk.CTkFrame(parent, fg_color="transparent")
-        toolbar.pack(fill="x", padx=20, pady=(6, 16))
+        toolbar.pack(fill="x", padx=theme.EDGE, pady=(0, 14))
         self.scan_btn = widgets.primary_button(
             toolbar, "Identify port", self.start_scan, width=130)
         self.scan_btn.pack(side="right")
         self.status = widgets.toolbar_status(toolbar, "Ready to identify your connection")
-        self._progress = widgets.scan_progressbar(
-            parent, fill="x", padx=20, pady=(0, 16))
+
+        cable = widgets.card(parent)
+        cable.pack(fill="x", padx=theme.EDGE, pady=(0, 6))
+        self._map = LinkMap(cable)
+        self._map.pack(fill="x", padx=22, pady=(18, 12))
 
         # In a short window the cards scroll, so that the buttons under them stay in view.
         body = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
         body.pack(fill="x")
-        grid = self._cards = ctk.CTkScrollableFrame(
-            body, fg_color="transparent", corner_radius=0,
-            scrollbar_button_hover_color=theme.DIVIDER)
-        grid._scrollbar.configure(width=13)  # Fits the margin beside the cards.
+        grid = self._cards = widgets.scroll_area(body)
         for part in (grid, grid.master):
             part.bind("<Configure>", self._fit_cards, add="+")
         grid.columnconfigure((0, 1, 2), weight=1, uniform="col")
-        self._switch_val   = self._card(grid, "CONNECTED SWITCH", 0, 0, primary=True)
-        self._port_val     = self._card(grid, "SWITCH PORT",      1, 0, primary=True)
+        self._switch_val   = self._card(grid, "Switch",             0, 0, primary=True)
+        self._port_val     = self._card(grid, "Switch port",        1, 0, primary=True)
         # Shown under the port only when the switch sends a second port value.
         self._port_detail = ctk.CTkLabel(
             self._port_val.master, text="", fg_color="transparent", text_color=theme.FG_DIM,
             font=theme.font(12), anchor="w", wraplength=180, justify="left")
         self._port_val.master.bind("<Configure>", lambda e: self._port_detail.configure(
             wraplength=max(100, e.width / self._port_detail._get_widget_scaling() - 36)), add="+")
-        self._protocol_val = self._card(grid, "PROTOCOL",         2, 0)
-        self._model_val    = self._card(grid, "Model",            0, 1)
-        self._ip_val       = self._card(grid, "Management IP",    1, 1)
-        self._vlan_val     = self._card(grid, "VLAN",             2, 1)
-
-        self._ql_frame = ctk.CTkFrame(body, fg_color="transparent", corner_radius=0)
-        for label, cmd in [("SSH", self._launch_ssh), ("Telnet", self._launch_telnet),
-                           ("HTTP", self._open_http), ("HTTPS", self._open_https)]:
-            widgets.secondary_button(self._ql_frame, label, cmd, width=95).pack(
-                side="left", padx=4)
+        self._vlan_val     = self._card(grid, "VLAN",               2, 0, primary=True)
+        self._ip_val       = self._card(grid, "Management address", 0, 1)
+        self._model_val    = self._card(grid, "Model",              1, 1)
+        self._protocol_val = self._card(grid, "Protocol",           2, 1)
 
         self._btn_frame = ctk.CTkFrame(body, fg_color="transparent", corner_radius=0)
-        self._btn_frame.pack(side="bottom", fill="x", padx=20, pady=8)
+        self._btn_frame.pack(side="bottom", fill="x", padx=theme.EDGE, pady=(2, 8))
         self.copy_btn = widgets.secondary_button(
             self._btn_frame, "Copy connection details", self.copy_to_clipboard,
             width=180, state="disabled")
-        self.copy_btn.pack(side="left")
+        self.copy_btn.pack(side="left", padx=(0, 16))
+        self._ql_frame = ctk.CTkFrame(self._btn_frame, fg_color="transparent", corner_radius=0)
+        for label, cmd in [("SSH", self._launch_ssh), ("Telnet", self._launch_telnet),
+                           ("HTTP", self._open_http), ("HTTPS", self._open_https)]:
+            widgets.secondary_button(self._ql_frame, label, cmd, width=84).pack(
+                side="left", padx=(0, 8))
         # Packed after the buttons, so the cards get the space that is left.
-        grid.pack(fill="x", padx=(14, 0), pady=(0, 12))
+        grid.pack(fill="x", padx=(theme.EDGE - 5, theme.EDGE - 5 - widgets.BAR), pady=(0, 8))
         self._help = ctk.CTkLabel(
             parent, text="Connect to a managed switch, choose your adapter, then identify the port.",
-            text_color=theme.FG_DIM, font=theme.font(11), anchor="w", justify="left",
+            text_color=theme.FG_DIM, font=theme.font(13), anchor="w", justify="left",
             wraplength=650)
-        self._help.pack(fill="x", padx=20, pady=(12, 8))
+        self._help.pack(fill="x", padx=theme.EDGE, pady=(6, 0))
         parent.bind("<Configure>", lambda e: self._help.configure(
-            wraplength=max(250, e.width - 40)), add="+")
+            wraplength=max(250, e.width / self._help._get_widget_scaling() - 2 * theme.EDGE)), add="+")
 
     def _card(self, parent, label, col, row, primary=False):
-        card = ctk.CTkFrame(parent, fg_color=theme.PANEL, corner_radius=10,
-                            border_width=1, border_color=theme.DIVIDER)
-        card.grid(row=row, column=col, padx=6, pady=6, sticky="nsew")
+        card = widgets.card(parent)
+        card.grid(row=row, column=col, padx=5, pady=5, sticky="nsew")
         ctk.CTkLabel(card, text=label, fg_color="transparent", text_color=theme.FG_DIM,
-                     font=theme.font(11), anchor="w").pack(
-                         anchor="w", padx=18, pady=(18, 8))
+                     font=theme.font(12), anchor="w", height=20).pack(
+                         fill="x", padx=18, pady=(14, 2))
         val = ctk.CTkLabel(card, text="—", fg_color="transparent",
-                           text_color=theme.FG_DIM,
-                           font=theme.font(24 if primary else 15, "bold"),
+                           text_color=theme.FG_HINT,
+                           font=theme.font(21 if primary else 15, "bold"),
                            anchor="w", wraplength=180, justify="left")
-        val.pack(anchor="w", fill="x", padx=18, pady=(0, 18))
+        val.pack(anchor="w", fill="x", padx=18, pady=(0, 14))
         card.bind("<Configure>", lambda e: val.configure(
             wraplength=max(100, e.width / val._get_widget_scaling() - 36)), add="+")
+        widgets.copies(card, self._root, lambda: val.cget("text").strip("—"))
         return val
 
     def _fit_cards(self, _event):
-        """Ask for the height the cards need, and show the scroll bar only when there is less."""
-        needed = self._cards.winfo_reqheight()
-        self._cards.configure(height=needed / self._cards._get_widget_scaling())
-        colour = theme.DIVIDER if needed > self._cards.master.winfo_height() else theme.BG
-        # CustomTkinter lays out the whole window again whenever it redraws the bar.
-        if self._cards.cget("scrollbar_button_color") != colour:
-            self._cards.configure(scrollbar_button_color=colour)
+        """Ask for the height the cards need. They scroll when there is less."""
+        self._cards.configure(height=self._cards.winfo_reqheight() / self._cards._get_widget_scaling())
 
-    def _reset_cards(self, colour=None):
+    def _reset_cards(self):
         for v in (self._switch_val, self._port_val, self._protocol_val,
                   self._model_val,  self._ip_val,   self._vlan_val):
-            v.configure(text="—", text_color=colour or theme.FG_DIM)
+            v.configure(text="—", text_color=theme.FG_HINT)
         self._show_port_detail("")
 
     def _show_port_detail(self, text):
         self._port_detail.configure(text=text)
+        self._port_val.pack_configure(pady=(0, 0 if text else 14))
         if text:
-            self._port_detail.pack(anchor="w", fill="x", padx=18, pady=(0, 18))
+            self._port_detail.pack(anchor="w", fill="x", padx=18, pady=(0, 14))
         else:
             self._port_detail.pack_forget()
 
@@ -128,14 +122,15 @@ class PortTab:
         timeout = self._state.settings.port_timeout
         self.scan_btn.configure(state="disabled")
         self.status.configure(
-            text=f"Scanning for LLDP and CDP... (up to {timeout}s)",
-            text_color=theme.WARNING)
+            text=f"Listening for LLDP and CDP for up to {timeout} s",
+            text_color=theme.ACCENT)
         self._device = {}
         self.copy_btn.configure(state="disabled")
-        self._help.configure(text="Listening for switch announcements…", text_color=theme.FG_DIM)
+        self._help.configure(text="LLDP usually repeats every 30 seconds, and CDP every 60.",
+                             text_color=theme.FG_DIM)
         self._reset_cards()
         self._ql_frame.pack_forget()
-        self._progress.start(10)
+        self._map.listen(timeout)
         threading.Thread(target=self._run_scan,
                          args=(timeout, self._state.selected_iface), daemon=True).start()
 
@@ -148,7 +143,7 @@ class PortTab:
             self._root.after(0, self._scan_error, str(exc))
 
     def _scan_error(self, message):
-        self._progress.stop()
+        self._map.silent("Could not listen")
         self.status.configure(text="Could not capture switch announcements", text_color=theme.ERROR)
         self._help.configure(text=message, text_color=theme.ERROR)
         self.scan_btn.configure(state="normal")
@@ -158,46 +153,43 @@ class PortTab:
         self._root.after(0, self._update_ui, device, observation)
 
     def _update_ui(self, device, observation):
-        self._progress.stop()
         if (self._scan_generation != self._state.adapter_generation or
                 self._session_generation != self._state.session.generation):
-            self.status.configure(text="Previous capture discarded. Identify the port again.")
+            self._map.idle()
+            self.status.configure(text="Previous capture discarded. Identify the port again.",
+                                  text_color=theme.FG_DIM)
             self.scan_btn.configure(state="normal")
             return
 
         if device:
-            protocol     = device.get('protocol', 'Unknown')
-            proto_colour = theme.ACCENT if protocol == "LLDP" else theme.WARNING
-
-            self._switch_val.configure(
-                text=device.get('name', '—'), text_color=theme.FG)
-            self._port_val.configure(
-                text=device.get('port', '—'), text_color=theme.FG)
+            protocol = device.get('protocol', 'Unknown')
+            values = (
+                (self._switch_val, device.get('name', '—'), theme.FG),
+                (self._port_val, device.get('port', '—'), theme.FG),
+                (self._protocol_val, protocol, theme.FG),
+                # CDP has a hardware model. LLDP only has a system description.
+                (self._model_val, device.get('model') or device.get('description') or '—', theme.FG),
+                (self._ip_val, device.get('ip', '—'), theme.ACCENT),
+                (self._vlan_val, str(device.get('vlan', '—')), theme.FG))
+            for label, text, colour in values:
+                label.configure(text=text, text_color=colour)
             self._show_port_detail(device.get('port_detail', ''))
-            self._protocol_val.configure(
-                text=protocol, text_color=proto_colour)
-            # CDP has a hardware model. LLDP only has a system description.
-            self._model_val.configure(
-                text=device.get('model') or device.get('description') or '—',
-                text_color=theme.FG)
-            self._ip_val.configure(
-                text=device.get('ip', '—'), text_color=theme.ACCENT)
-            self._vlan_val.configure(
-                text=str(device.get('vlan', '—')), text_color=theme.FG)
+            self._map.found(protocol, device.get('name', 'Your switch'))
 
             self._device = device
             self.copy_btn.configure(state="normal")
-            self._help.configure(text="Connection saved to this session. Open Export to save your findings.", text_color=theme.FG_DIM)
-            self.status.configure(
-                text=f"✅ Switch detected via {protocol}!", text_color=proto_colour)
+            self._help.configure(text="Saved to this session. Use Export results to keep it.",
+                                 text_color=theme.FG_DIM)
+            self.status.configure(text=f"Switch identified over {protocol}", text_color=theme.SUCCESS)
             self._state.attachment.record(observation, device)
             self._state.session.add_port_scan(device, adapter=observation.name,
                                               observed_at=observation.utc)
 
             if self._mgmt_ip():
-                self._ql_frame.pack(side="bottom", after=self._btn_frame, pady=(0, 4))
+                self._ql_frame.pack(side="left")
         else:
-            self._reset_cards(theme.ERROR)
+            self._reset_cards()
+            self._map.silent("No announcement heard")
             self.status.configure(
                 text="No switch detected. Are you plugged into a managed switch?",
                 text_color=theme.ERROR)
@@ -220,7 +212,7 @@ class PortTab:
                 f"Model: {d.get('model') or d.get('description') or 'Unknown'} | "
                 f"IP: {d.get('ip', 'Unknown')} | "
                 f"Protocol: {d.get('protocol', 'Unknown')}")
-        widgets.copy_to_clipboard(self._root, text, self.status)
+        widgets.copy_to_clipboard(self._root, text, "Connection details copied")
 
     # ── Quick-launch helpers ──────────────────────────────────────────────────
 

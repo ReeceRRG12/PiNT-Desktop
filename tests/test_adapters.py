@@ -1,7 +1,12 @@
 """Which adapter each tool uses, and how the ARP sweep uses it. Nothing is sent or captured."""
 
+import ctypes
 from ipaddress import IPv4Address
+import os
 import socket
+import struct
+import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch
@@ -14,7 +19,9 @@ from gui.monitor_tab import _find_psutil_iface
 from gui.portscan_tab import PortScanTab
 from gui.snmp_tab import SnmpTab
 from pint import PiNTApp
-from network import adapters, arp_scanner, ip_info, mdns_scanner, port_scanner, scanner, snmp_query
+from network import (
+    adapters, arp_scanner, ip_info, mdns_scanner, platform_info, port_scanner, scanner, snmp_query, tap_checks,
+    tap_packets)
 from network.capture import AdapterError
 from network.flow_path import Snapshot
 
@@ -432,6 +439,25 @@ class ArpSweepTests(unittest.TestCase):
             with self.assertRaisesRegex(AdapterError, "no Ethernet link"):
                 self.sweep(PretendLan())
 
+    def test_an_address_that_macos_hides_is_never_sent(self):
+        self.snapshot.return_value = Snapshot("en7", up=True, mac="020000000000")
+        with patch.object(platform_info.sys, "platform", "darwin"), patch.object(
+                platform_info, "_MacStore") as store:
+            store.return_value.card.return_value = "00:00:5E:00:53:01"
+            lan = PretendLan("198.51.100.20")
+            self.assertEqual(len(self.sweep(lan)), 1)
+            self.assertEqual({frame[6:12] + frame[22:28] for _, frame in lan.sent}, {bytes.fromhex(MAC * 2)})
+            for found in (Mock(return_value=""), Mock(side_effect=OSError)):
+                store.return_value.card, lan = found, PretendLan()
+                with self.assertRaisesRegex(AdapterError, "hiding this adapter's hardware address"):
+                    self.sweep(lan)
+                with patch.object(ip_info, "get_if_addr", return_value="198.51.100.9"), patch.object(
+                        ip_info, "get_if_hwaddr", return_value="02:00:00:00:00:00"), patch.object(
+                        ip_info, "sniff") as sniff:
+                    self.assertIn("hiding", ip_info.get_dhcp_options(iface="en7")[0][2])
+                self.assertEqual(lan.sent, [])
+                sniff.assert_not_called()
+
     def test_capture_that_stops_reading_does_not_spin(self):
         lan = PretendLan()
         lan.recv_raw = Mock(return_value=(None, None, None))
@@ -501,20 +527,131 @@ class ArpPageTests(unittest.TestCase):
         self.assertIn("192_0_2_0_24", ask.call_args.kwargs["initialfile"])
 
 
+def packet(protocol, group, port=0, size=60, vlan=None, first=b"\x01"):
+    """An Ethernet frame with just enough inside for a capture filter to judge."""
+    body = struct.pack("!HHHH", port, port, 8 + size, 0) + bytes(size)
+    tag = b"" if vlan is None else b"\x81\0" + struct.pack("!H", vlan)
+    target = bytes(map(int, group.split(".")))
+    return (first + b"\0\x5e\x01\x02\x03" + bytes.fromhex(MAC) + tag + b"\x08\0" + struct.pack(
+        "!BBHHHBBH4s4s", 0x45, 0, 20 + len(body), 0, 0, 1, protocol, 0, bytes([192, 0, 2, 1]), target) + body)
+
+
+FRAMES = [packet(17, "239.1.1.1", 5004, 1301), packet(2, "224.0.0.1"), b"\1" * 61, packet(17, "224.0.1.129", 319)]
+
+
+class ReaderTests(unittest.TestCase):
+    """Reading many frames at once, which Scapy does one at a time. Made-up buffers and files only."""
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS capture buffers")
+    def test_mac_buffers_are_read_as_the_system_lays_them_out(self):
+        data = b""
+        for number, frame in enumerate(FRAMES):
+            record = struct.pack("=IIIIH", 1700000000 + number, 250000, len(frame), len(frame) + number, 18) + frame
+            data += record + bytes(-len(record) % 4)
+        reader, writer = os.pipe()
+        self.addCleanup(os.close, reader)
+        self.addCleanup(os.close, writer)
+        os.set_blocking(reader, False)
+        sock = SimpleNamespace(bpf_fd=reader, get_stats=lambda: (900, 7))
+        self.assertEqual(list(adapters.frames(sock)), [])  # Nothing is waiting.
+        os.write(writer, data)
+        self.assertEqual(list(adapters.frames(sock)), [
+            (frame, len(frame) + number, 1700000000.25 + number) for number, frame in enumerate(FRAMES)])
+        os.write(writer, data[:-20])  # A record that is cut short is still read safely.
+        self.assertEqual([frame for frame, _, _ in adapters.frames(sock)][:3], FRAMES[:3])
+        self.assertEqual(adapters.missed(sock), 7)
+
+    @unittest.skipUnless(sys.platform == "darwin", "needs the capture library that macOS includes")
+    def test_windows_frames_come_from_the_capture_library(self):
+        """The same calls as on Windows, reading a file instead of an adapter."""
+        from scapy.libs import winpcapy
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "made-up.pcap")
+            with open(path, "wb") as output:
+                output.write(struct.pack("=IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+                for number in range(5000):
+                    frame = FRAMES[number % len(FRAMES)]
+                    output.write(struct.pack("=IIII", 1700000000 + number, 250000, len(frame), len(frame) + 5) + frame)
+            opened = winpcapy.pcap_open_offline(path.encode(), ctypes.create_string_buffer(256))
+            pcap = SimpleNamespace(pcap=opened, header=ctypes.POINTER(winpcapy.pcap_pkthdr)(),
+                                   pkt_data=ctypes.POINTER(ctypes.c_ubyte)(), remaining=True)
+            sock = SimpleNamespace(pcap_fd=pcap)
+            first = list(adapters.frames(sock))
+            self.assertEqual((len(first), pcap.remaining), (4096, True))  # It returns to check the time.
+            rest = list(adapters.frames(sock))
+            self.assertEqual((len(rest), pcap.remaining), (904, False))
+            self.assertEqual(first[:4], [(frame, len(frame) + 5, 1700000000.25 + n) for n, frame in enumerate(FRAMES)])
+            self.assertIsNone(adapters.missed(sock))  # A file has no count of dropped frames, so it is unknown.
+            winpcapy.pcap_close(opened)
+
+    def test_other_sockets_are_read_through_scapy(self):
+        sock = Mock(spec=["recv_raw"])
+        sock.recv_raw.side_effect = [(None, FRAMES[0], 12.5), (None, None, None), (None, FRAMES[1], None)]
+        self.assertEqual([list(adapters.frames(sock)) for _ in range(3)],
+                         [[(FRAMES[0], len(FRAMES[0]), 12.5)], [], [(FRAMES[1], len(FRAMES[1]), 0)]])
+        self.assertIsNone(adapters.missed(sock))
+        adapters.shorten(sock, None, "udp", 128)  # There is nothing to do.
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS capture filters")
+    def test_shorter_capture_still_takes_exactly_the_same_frames(self):
+        from scapy.arch import common
+        from scapy.libs import winpcapy
+        judge, compile_filter = winpcapy._lib.pcap_offline_filter, common.compile_filter
+        stream, scan = "239.69.1.20", tap_checks.PortScan.filter
+        frames = {"sync": packet(17, "224.0.1.129", 319), "join": packet(2, "224.0.0.1"), "announcement": packet(17, "239.255.255.255", 9875),
+                  "stream": packet(17, stream, 5004, 1300), "another stream": packet(17, "239.69.1.21", 5004, 1300),
+                  "to this computer": packet(17, "192.0.2.9", 5004, 1300, first=b"\0")}
+        frames.update({f"{name} on a VLAN": frame[:12] + b"\x81\0\0\x14" + frame[12:] for name, frame in list(frames.items())})
+
+        def kept(wanted, size):
+            found = {}
+
+            def ioctl(_fd, _code, program):
+                for name, frame in frames.items():
+                    header = winpcapy.pcap_pkthdr()
+                    header.caplen = header.len = len(frame)
+                    found[name] = judge(ctypes.byref(program), ctypes.byref(header), frame)
+            with patch("fcntl.ioctl", ioctl), patch.object(
+                    common, "compile_filter", side_effect=lambda text, _: compile_filter(text, linktype=1)):
+                adapters.shorten(SimpleNamespace(bpf_fd=0), None, wanted, size)
+            return {name: size for name, size in found.items() if size and "VLAN" not in name}, {
+                name.removesuffix(" on a VLAN") for name, size in found.items() if size and "VLAN" in name}
+
+        for wanted, names in ((tap_checks.StreamCheck("en7", stream).filter, {"stream"}),
+                              (scan, {"sync", "announcement", "stream", "another stream"}),
+                              (tap_packets.FILTER, {"sync", "join", "announcement"})):
+            for size in (128, 65535):
+                with self.subTest(wanted=wanted, size=size):
+                    self.assertEqual(kept(wanted, size), ({name: size for name in names}, names))
+
+    def test_a_filter_that_cannot_be_changed_is_left_alone(self):
+        sock = SimpleNamespace(bpf_fd=-1)
+        with patch("scapy.arch.common.compile_filter", side_effect=OSError("no filter")):
+            adapters.shorten(sock, None, "udp", 128)
+
+
 class MainWindowTests(unittest.TestCase):
     def test_opening_a_page_updates_the_adapter_details(self):
         app = PiNTApp.__new__(PiNTApp)
-        for name in ("root", "_page_title", "_flow_tab", "_tap_tab", "_arp_tab", "_iface_label", "_flow_status"):
+        for name in ("root", "_page_title", "_flow_tab", "_tap_tab", "_arp_tab", "_adapter", "_flow_status",
+                     "_rail", "_stop_title"):
             setattr(app, name, Mock())
-        app._nav_buttons, app._panels = {}, {key: Mock() for key in ("port", "flow", "arp")}
+        app._panels, app._active_panel = {key: Mock() for key in ("port", "flow", "arp")}, None
         app._state = SimpleNamespace(selected_iface="en7")
         with patch("pint.get_iface_display", return_value="USB LAN  (198.51.100.9)") as display:
             app._navigate("port")
             app._arp_tab.on_show.assert_not_called()
+            app._panels["port"].place_forget.assert_not_called()
             app._navigate("arp")
-        app._arp_tab.on_show.assert_called_once_with()
+            app._navigate("arp")
+        # Tab must not reach the buttons of a page that is covered by another.
+        app._panels["port"].place_forget.assert_called_once_with()
+        app._panels["arp"].place_forget.assert_not_called()
+        app._panels["arp"].place.assert_called_with(relwidth=1, relheight=1)
+        self.assertEqual(app._arp_tab.on_show.call_count, 2)
         display.assert_called_with("en7")
-        app._iface_label.configure.assert_called_with(text="USB LAN  (198.51.100.9)")
+        app._adapter.show.assert_called_with("USB LAN  (198.51.100.9)")
+        self.assertEqual([call.args for call in app._rail.select.call_args_list], [("port",), ("arp",), ("arp",)])
 
 
 if __name__ == "__main__":

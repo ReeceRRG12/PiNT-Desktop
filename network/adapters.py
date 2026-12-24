@@ -1,7 +1,9 @@
 """The network adapter that PiNT's tools share: kept up to date, opened, and used for sending."""
 
 from ipaddress import IPv4Address, IPv4Interface
+import os
 import socket
+import struct
 import sys
 from threading import Lock
 
@@ -9,6 +11,7 @@ import psutil
 
 from network.capture import AdapterError, capture_error_message
 from network.flow_path import snapshot
+from network.platform_info import real_mac
 
 _refreshing = Lock()
 
@@ -101,12 +104,101 @@ def open_ethernet(adapter, capture_filter):
     return sock
 
 
+def own_mac(name, stated):
+    """Return the adapter's hardware address, for frames that PiNT builds itself.
+
+    macOS can hide it behind a made-up one. Sending that would teach other devices the wrong
+    address for this computer, and they could lose touch with it.
+    """
+    mac = real_mac(name, stated)
+    if not mac:
+        raise AdapterError("macOS is hiding this adapter's hardware address, and PiNT needs it to send. "
+                           "Try another adapter.")
+    return mac.replace(":", "").replace("-", "").lower()
+
+
 def send(sock, *frames):
     """Return whether every frame was accepted. Windows returns -1 where macOS raises an error."""
     try:
         return all(sock.send(frame) >= 0 for frame in frames)
     except OSError:
         return False
+
+
+_RECORD = struct.Struct("=IIIIH")  # macOS puts this before each frame it captured.
+
+
+def frames(sock):
+    """Yield the frames that are waiting, as (data, full length, time captured).
+
+    Scapy hands over one frame at a time, and slowly enough for a video stream to overflow the
+    system's buffer. It also unpacks a full buffer recursively, which can fail.
+    """
+    if hasattr(sock, "bpf_fd"):
+        from scapy.arch.bpf.consts import BPF_BUFFER_LENGTH
+
+        try:
+            data = os.read(sock.bpf_fd, BPF_BUFFER_LENGTH)
+        except BlockingIOError:
+            return
+        at = 0
+        while at + _RECORD.size <= len(data):
+            seconds, micros, kept, full, header = _RECORD.unpack_from(data, at)
+            at += header
+            yield data[at:at + kept], full, seconds + micros / 1e6
+            at += kept
+            at += -(header + kept) % 4  # Each record is padded to four bytes.
+    elif hasattr(sock, "pcap_fd"):
+        from ctypes import byref, string_at
+        from scapy.libs.winpcapy import pcap_next_ex
+
+        pcap = sock.pcap_fd
+        for _ in range(4096):  # Return now and then, so that the caller can check the time.
+            if pcap_next_ex(pcap.pcap, byref(pcap.header), byref(pcap.pkt_data)) <= 0:
+                pcap.remaining = False  # Scapy then waits for more instead of asking again.
+                return
+            header = pcap.header.contents
+            yield string_at(pcap.pkt_data, header.caplen), header.len, header.ts.tv_sec + header.ts.tv_usec / 1e6
+    else:
+        _, data, when = sock.recv_raw()
+        if data:
+            yield data, len(data), when or 0
+
+
+def missed(sock):
+    """How many frames this computer has dropped because PiNT was too slow, or None if it does not say."""
+    if hasattr(sock, "get_stats"):
+        return sock.get_stats()[1]
+    if hasattr(sock, "pcap_fd"):
+        from ctypes import byref
+        from scapy.libs.winpcapy import pcap_stat, pcap_stats
+
+        counts = pcap_stat()
+        return counts.ps_drop if pcap_stats(sock.pcap_fd.pcap, byref(counts)) == 0 else None
+    return None
+
+
+def shorten(sock, adapter, capture_filter, size):
+    """Keep only the start of each frame, so that ten times as many fit in the buffer on macOS.
+
+    This also empties the buffer. Without it PiNT still works, but may not keep up with video.
+    """
+    if not hasattr(sock, "bpf_fd"):
+        return
+    try:
+        import fcntl
+        from scapy.arch.bpf.consts import BIOCSETF
+        from scapy.arch.common import compile_filter, free_filter
+
+        program = compile_filter(capture_filter, adapter)
+        for number in range(program.bf_len):
+            step = program.bf_insns[number]
+            if step.code == 6 and step.k:  # Accept the frame, and keep this much of it.
+                step.k = size
+        fcntl.ioctl(sock.bpf_fd, BIOCSETF, program)
+        free_filter(program)
+    except Exception:
+        pass
 
 
 def read(sock):

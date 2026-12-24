@@ -291,6 +291,26 @@ class MacConfigTests(unittest.TestCase):
         self.assertEqual(result["en17"], {"description": "USB 10/100/1000 LAN", "type": "Wired"})
         self.assertEqual(result["bridge0"]["type"], "Virtual/VPN")
 
+    def test_only_the_made_up_address_is_looked_up(self):
+        with patch.object(platform, "_MacStore") as store, patch.object(platform.sys, "platform", "darwin"):
+            for stated in ("00:00:5e:00:53:01", "02:00:00:00:00:01", ""):
+                self.assertEqual(platform.real_mac("en7", stated), stated)
+            store.assert_not_called()
+            store.return_value.card.return_value = "00:00:5e:00:53:01"
+            self.assertEqual(platform.real_mac("en7", "02:00:00:00:00:00"), "00:00:5e:00:53:01")
+            store.return_value.card.assert_called_once_with("en7")
+            platform.sys.platform = "win32"
+            self.assertEqual(platform.real_mac("Ethernet", "02:00:00:00:00:00"), "02:00:00:00:00:00")
+
+    @unittest.skipUnless(sys.platform == "darwin", "reads this Mac's own settings")
+    def test_only_wired_cards_give_their_address(self):
+        store, details = platform._MacStore(), platform.macos_interface_details()
+        self.assertEqual(store.card("none"), "")
+        for name, row in details.items():
+            card = store.card(name)
+            self.assertRegex(card, "^([0-9a-f]{2}(:[0-9a-f]{2}){5})?$")
+            self.assertFalse(card and row["type"] == "Wireless")
+
     def test_interface_details_unavailable_falls_back_without_error(self):
         store = Mock()
         store.keys.side_effect = OSError("SystemConfiguration unavailable")
@@ -339,11 +359,12 @@ class IpTabTests(unittest.TestCase):
     def test_read_error_reenables_scan_without_success_or_export(self):
         from gui.ip_tab import IpTab
         tab = IpTab.__new__(IpTab)
-        tab.status, tab.scan_btn = Mock(), Mock()
+        tab.status, tab.scan_btn, tab._progress = Mock(), Mock(), Mock()
         tab._inner, tab._state = Mock(), SimpleNamespace(session=Mock())
         tab._update_ui({"error": "Selected adapter unavailable"}, [])
         self.assertEqual(tab.status.configure.call_args.kwargs["text"], "Selected adapter unavailable")
         tab.scan_btn.configure.assert_called_once_with(state="normal")
+        tab._progress.stop.assert_called_once_with()
         tab._state.session.add_ip_snapshot.assert_not_called()
 
     def test_worker_uses_captured_adapter_for_both_reads(self):
@@ -366,6 +387,13 @@ class IpTabTests(unittest.TestCase):
                 "network.ip_info.get_dhcp_options", return_value=[]) as dhcp:
             tab._run_scan(None)
         dhcp.assert_called_once_with(timeout=10, iface="en7")
+
+    def test_lease_times_read_like_a_date(self):
+        from gui.ip_tab import _when
+        for stamp, shown in (("2026-12-24T08:12:05+00:00", "24 December 2026, 08:12"),
+                             ("2026-12-04T08:12:05.0000000+01:00", "4 December 2026, 08:12"),  # As Windows writes it.
+                             ("Infinite", "Infinite"), ("Unavailable", "Unavailable")):
+            self.assertEqual(_when(stamp), shown)
 
 
 if __name__ == "__main__":

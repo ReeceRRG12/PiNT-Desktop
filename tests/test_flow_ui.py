@@ -19,6 +19,13 @@ BUNDLED = "/app/engine/iperf3"
 LOCAL = "/local/iperf3"
 
 
+class PretendTabs(dict):
+    """The names of the views, by key. It remembers which one was opened."""
+
+    def select(self, key):
+        self.chosen = key
+
+
 def build_controls(tab, parent):
     for name in ("_engine_label _status _start _stop _import_btn _bind _server_port _policy "
                  "_host _port _source _direction _seconds _interval _protocol _streams _rate "
@@ -26,7 +33,7 @@ def build_controls(tab, parent):
                  "_retry _report _format _details _result_tools _overview _result_note _activity _phase").split():
         setattr(tab, name, Mock())
     tab._progress, tab._footer = MagicMock(), Mock()
-    tab._tabs = {key: Mock() for key in _VIEWS}
+    tab._tabs = PretendTabs((key, Mock()) for key in _VIEWS)
     tab._pages = {key: Mock() for key in _VIEWS}
     tab._cards = {}
     tab._result_cards = {name: (Mock(), Mock()) for name in ("upload", "download")}
@@ -40,8 +47,7 @@ def build_controls(tab, parent):
 class NavigationTests(unittest.TestCase):
     def test_reopening_flow_keeps_the_current_page_mapped(self):
         pages = {name: Mock() for name in ("Client", "Server", "Results")}
-        tab = SimpleNamespace(_pages=pages, _tabs={name: Mock() for name in pages},
-                              _controls=Mock())
+        tab = SimpleNamespace(_pages=pages, _tabs=PretendTabs(), _controls=Mock())
         FlowTab._show(tab, "Client")
         FlowTab._show(tab, "Client")
         pages["Client"].pack.assert_called_with(fill="both", expand=True)
@@ -49,9 +55,10 @@ class NavigationTests(unittest.TestCase):
         FlowTab._show(tab, "Server")
         pages["Client"].pack_forget.assert_called_once_with()
         pages["Server"].pack.assert_called_with(fill="both", expand=True)
+        self.assertEqual(tab._tabs.chosen, "Server")
 
     def test_mac_page_contents_stay_hidden_until_the_page_has_a_size(self):
-        with patch("gui.flow_tab.ctk.CTkScrollableFrame"), patch("gui.flow_tab.sys.platform", "darwin"):
+        with patch("gui.flow_tab.widgets.scroll_area"), patch("gui.flow_tab.sys.platform", "darwin"):
             canvas = _page(Mock()).master
         canvas.itemconfigure.assert_called_once_with("all", state="hidden")
         # Keep CTk's own handler, which fits the contents to the width of the page.
@@ -60,7 +67,7 @@ class NavigationTests(unittest.TestCase):
         canvas.itemconfigure.assert_called_with("all", state="normal")
 
     def test_windows_page_is_left_alone(self):
-        with patch("gui.flow_tab.ctk.CTkScrollableFrame"), patch("gui.flow_tab.sys.platform", "win32"):
+        with patch("gui.flow_tab.widgets.scroll_area"), patch("gui.flow_tab.sys.platform", "win32"):
             canvas = _page(Mock()).master
         canvas.itemconfigure.assert_not_called()
         canvas.bind.assert_not_called()

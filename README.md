@@ -1,7 +1,7 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-1.9.1-blue)
+![Source version](https://img.shields.io/badge/source-2.0.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
@@ -18,11 +18,11 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **Port ID card layout:** Switch, Port, Protocol, Model, IP and VLAN displayed as live info cards. If the switch also sends a port description or ID, it appears beneath the port
 - **Network adapter picker:** lists your current interfaces each time you open it, with a recommended highlight, and remembers your choice for the session. Scans then stay on that adapter. Choose Auto-detect to let your computer pick the route, for example to reach a host over a VPN
 - **Quick Launch buttons:** once a management IP is found, SSH via macOS Terminal or Windows PuTTY/OpenSSH, optional Telnet clients, and HTTP/HTTPS in your browser
-- **Port Monitor tab:** displays negotiated link speed and duplex; tracks dropped and errored packets since monitoring started for basic cable-test feedback
+- **Port Monitor tab:** displays negotiated link speed and duplex; tracks dropped and errored packets since monitoring started for basic cable-test feedback, with a history of each reading and a count of lost links
 - **[PiNT Flow](docs/flow/README.md)** finds advertised Flow servers on the selected adapter and measures LAN upload and download speeds. Choose a limited test for diagnostics or use the separate iPerf3 client and five-minute server.
-- **[PiNT Tap](docs/tap/README.md)** listens at one switch port on a Dante or AES67 network. It shows the IGMP querier, PTP clock leaders and Dante devices, and flags likely multicast faults.
+- **[PiNT Tap](docs/tap/README.md)** listens at one switch port on a Dante or AES67 network. It shows the IGMP querier, PTP clock leaders and Dante devices, and flags likely multicast faults. It also counts lost clock messages, lists the streams it finds and measures whether one arrives cleanly.
 - **mDNS / Bonjour browser:** discovers devices broadcasting on the local network
-- **Simple / Full view toggle:** clean view for quick reference, full view for Bonjour gateway config
+- **Main or all services:** a short mDNS list for quick reference, or every service for Bonjour gateway config
 - **mDNS address resolution:** prefers advertised SRV-target A/AAAA records, using the packet source as a fallback; proxy responses retain the service device address
 - **Extended IP & DHCP tab:** full adapter detail including DHCP server, lease info and scope options such as TFTP servers (66 and 150), boot file and search domains
 - **Colour-coded DHCP options:** flags standard, notable and unknown scope options at a glance
@@ -31,10 +31,10 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **SNMP Query:** GET or WALK any SNMP v1/v2c device using a community string; includes common OID presets for system info, interfaces, ARP table, routing table and LLDP remote table; no external dependencies
 - **Session-scoped export to XLS:** accumulate results across multiple scans and export as a single styled Excel file
 - **Export to CSV:** save mDNS scan results for reporting
-- **Copy to clipboard:** paste results directly into Teams or email
-- **Readable desktop UI:** grouped navigation, clear result cards, sortable tables, brighter labels, and window sizing that respects display height and native DPI
+- **Copy to clipboard:** paste results directly into Teams or email. Click any value on Port ID or IP & DHCP to copy just that
+- **Modern desktop UI:** grouped navigation, clear result cards, sortable tables, a line that shows progress, and window sizing that respects display height and native DPI. Animations can be turned off
 - **Capture setup guidance:** opens the official Npcap download page when needed on Windows
-- **Saved preferences:** scan timeouts and monitor interval persist across launches
+- **Saved preferences:** scan times, monitor interval, animations and update checks persist across launches
 - **Software updates** in About check for stable releases and download a verified package for your device. See [Updating PiNT](#updating-pint) for the one-off manual update.
 - **Desktop bundles:** Windows `.exe` and macOS `.app`; Python is included
 
@@ -74,8 +74,8 @@ address and cannot follow the redirect. Earlier versions have no in-app updater.
    the new EXE in place of the old one. On Mac, extract the ZIP and replace
    `PiNT.app`. Saved preferences are kept. Installation and restart stay manual.
 
-For automatic checks, tick **Check GitHub for stable updates when PiNT starts**
-under **Settings** and select **Apply Settings**. This is off by default.
+For automatic checks, turn on **Check for updates when PiNT starts** under
+**Settings**. This is off by default.
 Launch checks stay quiet offline or when no update is available. Only the
 version check runs automatically. PiNT sends no scan results, adapter details
 or credentials to GitHub. Checks use the system internet connection.
@@ -110,6 +110,20 @@ The Windows executable is unsigned. Mac builds are ad-hoc signed,
 warnings or launch restrictions may apply. CI builds Windows x64, Apple Silicon
 and Intel packages and runs offline tests. Physical network capture acceptance
 testing and Apple distribution signing/notarisation remain outstanding.
+
+## What's new in 2.0.0
+
+- Redesign every page, with new icons, clearer results and calmer colours. The sidebar now has its
+  own **Speed & AV** group for PiNT Flow and PiNT Tap.
+- Replace the old progress bars. The line under each page now shows progress, and Port ID draws the
+  cable between your computer and the switch.
+- Turn animations off in **Settings** if you prefer. They always stop during a PiNT Flow speed test.
+- List and check multicast streams in PiNT Tap, and count clock messages that never arrive.
+- Show the history of the link in Monitor, and how many times it was lost.
+- Click a value on Port ID or IP & DHCP to copy it. Settings are saved as you change them.
+- Never send with the stand-in hardware address that macOS 27 can show to apps.
+
+The [release notes](docs/release-notes-2.0.0.md) list every change and what has been tested.
 
 ## What's new in 1.9.1
 
@@ -198,9 +212,9 @@ python pint.py
 ```
 
 Source launches can use an installed iPerf3 or **Advanced → Choose iPerf3**.
-For a **LAN speed test**, start a PiNT Flow server on another computer. Open **Diagnose → PiNT Flow → Speed test**, check the adapter and choose **Find servers**. Select a server or enter its IPv4 address manually. Check the port and choose **Start speed test**. Upload and download run for 10 seconds each and can briefly slow other traffic. Use **Stop** at any time. The [short guide](docs/flow/README.md) covers discovery, limited tests and offline checks.
+For a **LAN speed test**, start a PiNT Flow server on another computer. Open **PiNT Flow → Speed test**, check the adapter and choose **Find servers**. Select a server or enter its IPv4 address manually. Check the port and choose **Start speed test**. Upload and download run for 10 seconds each and can briefly slow other traffic. Use **Stop** at any time. The [short guide](docs/flow/README.md) covers discovery, limited tests and offline checks.
 
-Preferences are written only when Apply Settings is pressed, to
+Preferences are saved as you change them, to
 `~/Library/Application Support/PiNT/settings.json` on macOS or
 `%APPDATA%/PiNT/settings.json` on Windows. Scan results remain session-only.
 
@@ -274,7 +288,7 @@ PiNT-Desktop/
 ├── logo.png              # Taskbar / window icon
 ├── logo.ico
 ├── PiNT_InAppLogo.png    # About PiNT logo
-├── icons/                # Sidebar navigation icons (PNG, 24x24)
+├── icons/                # Sidebar icons used up to 1.9.1 (PNG, 24x24)
 │   ├── PortID.png
 │   ├── mDNS.png
 │   ├── IP_Info.png
@@ -296,6 +310,9 @@ PiNT-Desktop/
 │   ├── tap_packets.py        # IGMP, PTP and Dante packet reading and building
 │   ├── tap_state.py          # PiNT Tap results and fault rules
 │   ├── tap_listener.py       # PiNT Tap capture on the selected adapter
+│   ├── tap_sdp.py            # Descriptions of announced streams
+│   ├── tap_streams.py        # Stream counts, lost packets and results
+│   ├── tap_checks.py         # Timed checks of one stream or the whole port
 │   ├── adapters.py           # Current adapters, and sockets on the chosen one
 │   ├── arp_scanner.py        # ARP subnet sweep
 │   ├── port_scanner.py       # TCP connect port scanner
@@ -306,7 +323,13 @@ PiNT-Desktop/
 └── gui/                  # GUI panels and shared widget helpers
     ├── __init__.py
     ├── theme.py              # Centralised colours, fonts and ttk dark styling
-    ├── widgets.py            # Shared widget helpers (description, buttons, progress bar, results tree, copy)
+    ├── widgets.py            # Shared widget helpers (tabs, buttons, progress line, results tree, copy)
+    ├── draw.py               # Icons and shapes drawn by PiNT
+    ├── motion.py             # Timing shared by every animation
+    ├── native.py             # Title bar colour and the system's animation setting
+    ├── rail.py               # Sidebar navigation
+    ├── link_map.py           # Port ID's cable diagram
+    ├── history.py            # History strips in Monitor and PiNT Tap
     ├── scale_manager.py      # Screen resolution detection and CTk scaling
     ├── interface_picker.py   # Network adapter selection dialog
     ├── port_tab.py           # Port ID tab (LLDP/CDP + card grid + quick launch)
@@ -314,7 +337,7 @@ PiNT-Desktop/
     ├── ip_tab.py             # IP Info & DHCP tab
     ├── monitor_tab.py        # Port Monitor tab (link speed, packet drops)
     ├── flow_tab.py           # PiNT Flow client, temporary server and results
-    ├── tap_tab.py            # PiNT Tap overview, clocks and querier
+    ├── tap_tab.py            # PiNT Tap overview, streams, clocks and querier
     ├── arp_tab.py            # ARP Scanner tab
     ├── portscan_tab.py       # Port Scanner tab
     ├── snmp_tab.py           # SNMP Query tab
@@ -346,6 +369,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v2.0.0](docs/release-notes-2.0.0.md)** | New design for every page, with modern animations; PiNT Tap lists and checks streams and counts lost clock messages; link history in Monitor; safe with hardware addresses that macOS 27 hides; 92 new tests |
 | **[v1.9.1](docs/release-notes-1.9.1.md)** | Fixes from a full review: scans stay on the chosen adapter with its current details; PiNT Tap checks each VLAN separately; iPerf3 stop, Monitor, SNMP preset, mDNS CSV and layout fixes; 75 new tests |
 | **[v1.9.0](docs/release-notes-1.9.0.md)** | PiNT Tap for Dante and AES67 networks: IGMP querier, PTP clock leaders, Dante devices and multicast filtering; blank pages fixed on Mac; window size fixed on Windows; buttons kept in view in small windows; 103 new tests |
 | **[v1.8.7](docs/release-notes-1.8.7.md)** | Port ID, DHCP, CDP, SNMP, Monitor, Port Scanner, mDNS and session fixes; Mac DMG downloads; 25 new regression tests |
@@ -400,6 +424,7 @@ PiNT-Desktop/
 - [x] **v1.8.7** fixes nine bugs in port, DHCP, SNMP and scan results, and adds Mac DMG downloads
 - [x] **v1.9.0** adds PiNT Tap for Dante and AES67 networks under Diagnose → PiNT Tap, and fixes blank pages on Mac, the window size on Windows and buttons hidden in small windows
 - [x] **v1.9.1** fixes the faults found in a full review of 1.9.0, mainly in how scans use adapters and how PiNT Tap treats VLANs
+- [x] **v2.0.0** redesigns every page with modern animations, and adds stream checks and clock delivery to PiNT Tap
 - [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation
 
 ---

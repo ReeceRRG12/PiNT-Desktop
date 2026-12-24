@@ -13,7 +13,7 @@ import uuid
 import psutil
 
 from network import flow_engine as engine
-from network.platform_info import link_state
+from network.platform_info import link_state, real_mac
 
 
 def _unicast(ip):
@@ -295,7 +295,7 @@ def fallback_interfaces():
         addresses = [ip for ip, names in owners.items() if names == {name} and not ip_address(ip).is_loopback]
         if addresses:
             mac = next((row.address for row in rows if row.family == psutil.AF_LINK), '')
-            result.append(dict(name=name, description=name, ip=addresses[0], mac=mac,
+            result.append(dict(name=name, description=name, ip=addresses[0], mac=real_mac(name, mac),
                                type='OS adapter', recommended=False))
     return result
 

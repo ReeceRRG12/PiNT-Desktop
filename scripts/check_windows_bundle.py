@@ -30,7 +30,7 @@ def startup_window(pid):
         if owner.value == pid and user.IsWindowVisible(hwnd):
             title = ctypes.create_unicode_buffer(256)
             user.GetWindowTextW(hwnd, title, len(title))
-            if title.value in ("Packet capture setup", "Select Network Interface") or title.value.startswith("PiNT "):
+            if title.value in ("Packet capture setup", "Network adapter") or title.value.startswith("PiNT "):
                 found.append(title.value)
         return True
 

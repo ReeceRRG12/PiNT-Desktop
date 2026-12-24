@@ -1,7 +1,10 @@
-import customtkinter as ctk
+"""Colours, fonts and table styling shared by every page."""
+
 import sys
 import tkinter as tk
 from tkinter import ttk
+
+import customtkinter as ctk
 
 
 def _scale() -> float:
@@ -12,113 +15,88 @@ def _scale() -> float:
     return current_scale()
 
 
+def px(size) -> int:
+    """Real pixels for a size given at normal scaling, for parts drawn without CustomTkinter."""
+    return max(1, round(size * _scale()))
+
+
 # ── Colours ───────────────────────────────────────────────────────────────────
-# Base palette
-BG      = "#101722"
-SIDEBAR = "#131D2A"
+# The background, accent and text match pinetworktools.com.
+BG      = "#0B111C"
+SIDEBAR = "#0D1522"
+PANEL   = "#121C2A"
+RAISED  = "#1A2738"  # Fields, quiet buttons, and rows under the pointer
+DIVIDER = "#24344A"
 ACCENT  = "#62D6C7"
-PANEL   = "#192635"
-DIVIDER = "#2A3B4E"
-FG      = "#EDF3FA"
-FG_DIM  = "#A7B6C8"
-FG_HINT = "#98A9BE"
-FG_MUTED = "#BBC8D7"
-FG_LABEL = "#A7B6C8"
-WARNING = "#F3BD69"
-SUCCESS = "#7BDCB5"
-ERROR   = "#FF929B"
+
+# Every text colour keeps a contrast of at least 4.4:1 on every background above.
+FG       = "#EDF3FA"
+FG_MUTED = "#BECBDA"
+FG_DIM   = "#93A5BA"
+FG_LABEL = FG_DIM
+FG_HINT  = "#8193AA"
+WARNING  = "#F3BD69"
+SUCCESS  = "#5EDB97"  # Greener than the accent, so that "good" never looks like "selected"
+ERROR    = "#FF8F98"
 
 # Interaction states
-ACCENT_HOVER = "#80E2D5"
-PANEL_HOVER  = "#25384B"
-NAV_BG       = SIDEBAR
-NAV_ACTIVE   = "#233D46"
-SELECT       = "#2B4957"
+ACCENT_HOVER = "#8BE8DB"
+PANEL_HOVER  = "#22334A"
+NAV_ACTIVE   = "#12303A"
+SELECT       = "#173B45"
 
-# Accent as an RGB tuple (for PIL image tinting where we can't pass a hex string)
-ACCENT_RGB = (98, 214, 199)
-
-NAV_W = 212
-FONT_FAMILY = "Helvetica Neue" if sys.platform == "darwin" else "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
+NAV_W = 220
+EDGE = 28  # Space between a page's contents and the window's edge
+if sys.platform == "darwin":
+    FONT_FAMILY, MONO_FAMILY = ".AppleSystemUIFont", "Menlo"
+elif sys.platform == "win32":
+    FONT_FAMILY, MONO_FAMILY = "Segoe UI", "Consolas"
+else:
+    FONT_FAMILY, MONO_FAMILY = "DejaVu Sans", "DejaVu Sans Mono"
 
 
 # ── Fonts ─────────────────────────────────────────────────────────────────────
 
-def font(size: int, weight: str = "normal") -> ctk.CTkFont:
-    """CTkFont for CTk widgets — size is scaled automatically by CTk's widget scaling."""
-    return ctk.CTkFont(
-        family=FONT_FAMILY,
-        size=max(12, size),
-        weight="bold" if weight == "bold" else "normal",
-        slant="italic" if weight == "italic" else "roman",
-    )
+def _face(size, weight, mono) -> tuple:
+    """Return the family and weight. Large headings on Windows look heavy in bold, so use semibold."""
+    bold = weight == "bold"
+    if mono:
+        return MONO_FAMILY, "bold" if bold else "normal"
+    if bold and size >= 18 and sys.platform == "win32":
+        return "Segoe UI Semibold", "normal"
+    return FONT_FAMILY, "bold" if bold else "normal"
 
 
-def tk_font(size: int, weight: str = "normal") -> tuple:
-    """Font tuple for ttk/tk widgets (Treeview, Entry, etc.) — manually scaled."""
-    # Negative sizes are pixels, matching CTkFont; positive Tk sizes are points.
+def font(size: int, weight: str = "normal", mono: bool = False) -> ctk.CTkFont:
+    """CTkFont for CTk widgets. CTk's own widget scaling changes the size."""
+    family, face = _face(size, weight, mono)
+    return ctk.CTkFont(family=family, size=max(12, size), weight=face,
+                       slant="italic" if weight == "italic" else "roman")
+
+
+def tk_font(size: int, weight: str = "normal", mono: bool = False) -> tuple:
+    """Font for ttk, tk and canvas text, which CTk does not scale."""
+    family, face = _face(size, weight, mono)
+    # Negative sizes are pixels, matching CTkFont. Positive Tk sizes are points.
     scaled = -max(10, round(max(12, size) * _scale()))
-    if weight == "bold":
-        return (FONT_FAMILY, scaled, "bold")
     if weight == "italic":
-        return (FONT_FAMILY, scaled, "italic")
-    return (FONT_FAMILY, scaled)
+        return family, scaled, "italic"
+    return (family, scaled, "bold") if face == "bold" else (family, scaled)
 
 
-# ── Treeview ──────────────────────────────────────────────────────────────────
+# ── Tables ────────────────────────────────────────────────────────────────────
 
 def apply_treeview_style(style: ttk.Style) -> None:
-    """Dark PiNT styling for all ttk.Treeview widgets via the PiNT.Treeview style."""
-    row_h = max(26, round(34 * _scale()))
-    style.configure("PiNT.Treeview",
-                    background=PANEL,
-                    foreground=FG,
-                    fieldbackground=PANEL,
-                    borderwidth=0,
-                    relief="flat",
-                    lightcolor=PANEL,
-                    darkcolor=PANEL,
-                    bordercolor=PANEL,
-                    rowheight=row_h,
-                    font=tk_font(13))
-    style.configure("PiNT.Treeview.Heading",
-                    background=SIDEBAR,
-                    foreground=FG_MUTED,
-                    borderwidth=0,
-                    padding=(10, 10),
-                    relief="flat",
-                    font=tk_font(12, "bold"))
-    style.map("PiNT.Treeview",
-              background=[("selected", SELECT)],
-              foreground=[("selected", FG)])
-    style.map("PiNT.Treeview.Heading",
-              background=[("active", PANEL_HOVER)])
-
-
-def apply_progressbar_style(style: ttk.Style) -> None:
-    """Cyan scan progress bar style — used by every tab's Scan.Horizontal.TProgressbar."""
-    style.configure("Scan.Horizontal.TProgressbar",
-                    troughcolor=PANEL, background=ACCENT,
-                    bordercolor=PANEL, lightcolor=ACCENT,
-                    darkcolor=ACCENT, thickness=3)
-
-
-def apply_scrollbar_style(style: ttk.Style) -> None:
-    """Dark styling for ttk.Scrollbar widgets (best-effort on Windows)."""
-    for orient in ("Vertical", "Horizontal"):
-        name = f"{orient}.TScrollbar"
-        style.configure(name,
-                        background=PANEL,
-                        troughcolor=BG,
-                        bordercolor=BG,
-                        arrowcolor=FG_DIM,
-                        darkcolor=PANEL,
-                        lightcolor=PANEL,
-                        gripcount=0,
-                        arrowsize=13,
-                        relief="flat",
-                        borderwidth=0)
-        style.map(name,
-                  background=[("active", DIVIDER), ("pressed", ACCENT), ("!active", PANEL)],
-                  troughcolor=[("active", BG), ("!active", BG)],
-                  arrowcolor=[("active", FG), ("!active", FG_DIM)])
+    """Flat rows with room to breathe, for every table through the PiNT.Treeview style."""
+    # Without the border element, only the rows are drawn. The card around the table frames it.
+    style.layout("PiNT.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+    style.configure("PiNT.Treeview", background=PANEL, foreground=FG, fieldbackground=PANEL,
+                    borderwidth=0, relief="flat", rowheight=max(26, px(36)), font=tk_font(13))
+    # Before version 9, Tk adds four pixels of its own, which would put the text out of line with its heading.
+    style.configure("PiNT.Treeview.Cell", padding=(px(8) - (4 if tk.TkVersion < 9 else 0), 0))
+    style.configure("PiNT.Treeview.Heading", background=PANEL, foreground=FG_HINT,
+                    bordercolor=PANEL, lightcolor=PANEL, darkcolor=PANEL, borderwidth=0,
+                    padding=(px(8), px(9)), relief="flat", font=tk_font(12))
+    style.map("PiNT.Treeview", background=[("selected", SELECT)], foreground=[("selected", FG)])
+    style.map("PiNT.Treeview.Heading", background=[("active", RAISED)],
+              foreground=[("active", FG)], relief=[("pressed", "flat")])
