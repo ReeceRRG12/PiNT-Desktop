@@ -369,7 +369,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
-| **[v2.0.0](docs/release-notes-2.0.0.md)** | New design for every page, with modern animations; PiNT Tap lists and checks streams and counts lost clock messages; link history in Monitor; safe with hardware addresses that macOS 27 hides; 92 new tests |
+| **[v2.0.0](docs/release-notes-2.0.0.md)** | New design for every page, with modern animations; PiNT Tap lists and checks streams and counts lost clock messages; link history in Monitor; safe with hardware addresses that macOS 27 hides; 93 new tests |
 | **[v1.9.1](docs/release-notes-1.9.1.md)** | Fixes from a full review: scans stay on the chosen adapter with its current details; PiNT Tap checks each VLAN separately; iPerf3 stop, Monitor, SNMP preset, mDNS CSV and layout fixes; 75 new tests |
 | **[v1.9.0](docs/release-notes-1.9.0.md)** | PiNT Tap for Dante and AES67 networks: IGMP querier, PTP clock leaders, Dante devices and multicast filtering; blank pages fixed on Mac; window size fixed on Windows; buttons kept in view in small windows; 103 new tests |
 | **[v1.8.7](docs/release-notes-1.8.7.md)** | Port ID, DHCP, CDP, SNMP, Monitor, Port Scanner, mDNS and session fixes; Mac DMG downloads; 25 new regression tests |

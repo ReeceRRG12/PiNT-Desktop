@@ -32,6 +32,7 @@ The [field guide](https://github.com/ReeceRRG12/PiNT-Desktop/blob/v2.0.0/docs/ta
 - **Resizing** the window is smoother, because PiNT now redraws only the open page.
 - **Adapter picker:** on Mac, it now opens in the middle of the window at launch, not at its top-left corner.
 - **Lease times** on IP & DHCP now read like a date, such as 24 December 2026, 08:12. The exported workbook keeps the exact time that the computer gave.
+- **Export** lists PiNT Flow records in this computer's own time, like the other results. They used to show UTC, which is an hour behind in a British summer.
 - **Windows details:** the adapter picker, update window and Flow review now carry PiNT's own icon, and a stray gap on the About page has gone.
 
 ## Updating
@@ -44,7 +45,7 @@ The Windows build is unsigned. The Mac builds use ad hoc signatures and have no 
 
 ## Testing
 
-This release adds 92 offline tests, 567 in all.
+This release adds 93 offline tests, 568 in all.
 
 On an Apple Silicon Mac, every page was opened and used with made-up results, with the Python and Tk versions used in the downloads and with the latest ones.
 

@@ -1,8 +1,11 @@
 """Flow session and existing Desktop workbook, CSV and export panel integration."""
 
 import csv
+from datetime import datetime, timezone
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -10,7 +13,7 @@ from unittest.mock import Mock, patch
 from openpyxl import load_workbook
 
 from exporter import export_arp_xlsx, export_csv, export_xlsx
-from gui.export_tab import ExportTab
+from gui.export_tab import ExportTab, _local
 from gui.flow_tab import FlowTab
 from network.flow_exchange import load, rows
 from network.flow_path import Snapshot
@@ -117,6 +120,22 @@ class FlowSessionTests(unittest.TestCase):
         status = self.panel._status.configure.call_args.kwargs["text"]
         for label in ("1 switch port", "1 IP snapshot", "1 mDNS scan", "2 Flow records"):
             self.assertIn(label, status)
+
+    def test_flow_records_show_the_same_clock_as_the_other_rows(self):
+        """Flow keeps UTC. In a British summer that would read an hour behind the rows around it."""
+        run = quick_test()
+        run.started = "2026-07-01T09:02:05.123456Z"
+        self.session.add_flow([run], self.session.generation)
+        here = datetime(2026, 7, 1, 9, 2, 5, tzinfo=timezone.utc).astimezone()
+        self.assertEqual(self.panel._tree.insert.call_args.kwargs["values"][0], f"{here:%Y-%m-%d %H:%M:%S}")
+        for odd in ("", "not a time", "0001-01-01T00:00:00Z"):
+            self.assertIsInstance(_local(odd), str)
+        self.assertEqual(_local("not a time"), "not a time")
+        if hasattr(time, "tzset"):  # Windows has no way to pretend to be elsewhere.
+            self.addCleanup(time.tzset)
+            with patch.dict(os.environ, TZ="Europe/London"):
+                time.tzset()
+                self.assertEqual(_local(run.started), "2026-07-01 10:02:05")
 
     def test_non_flow_results_preserve_selected_run_and_details(self):
         tab = FlowTab.__new__(FlowTab)

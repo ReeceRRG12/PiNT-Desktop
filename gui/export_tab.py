@@ -6,6 +6,14 @@ import customtkinter as ctk
 from gui import theme, widgets
 
 
+def _local(stamp):
+    """A Flow record's UTC time on this computer's clock, like the other rows. Anything else stays as it is."""
+    try:
+        return datetime.fromisoformat(stamp).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    except (ValueError, OverflowError, OSError):
+        return stamp
+
+
 class ExportTab:
     """
     Lists the session's results and exports them as an Excel workbook.
@@ -78,7 +86,7 @@ class ExportTab:
         for run in session.flow_runs:
             origin = "SIMULATED" if run.native.get("source") == "simulated" else run.origin
             summary = f"{origin} · {run.status} · {run.target or run.id[:8]}"
-            self._tree.insert("", "end", values=(run.started, "PiNT Flow", summary))
+            self._tree.insert("", "end", values=(_local(run.started), "PiNT Flow", summary))
 
         total = session.total_entries()
         if total == 0:
