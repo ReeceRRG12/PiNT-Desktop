@@ -579,7 +579,7 @@ class FlowTab:
                 or self._view != "Native" or not self._parent.winfo_ismapped()):
             job.cancel()
             return
-        if len(self.session.flow_runs) >= exchange.MAX_RUNS:
+        if self.session.native_full or len(self.session.flow_runs) >= exchange.MAX_RUNS:
             job.cancel()
             self._review_native()
             self._controls()

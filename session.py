@@ -1,6 +1,9 @@
 from datetime import datetime
 
 
+_MAX_NATIVE_BYTES = 32 << 20
+
+
 class SessionManager:
     """
     Holds all scan results captured during the current PiNT session.
@@ -83,6 +86,10 @@ class SessionManager:
         self.mdns_scans.append(entry)
         self._notify()
 
+    @property
+    def native_full(self):
+        return self._native_bytes >= _MAX_NATIVE_BYTES
+
     def add_flow(self, runs, generation):
         """Commit a complete import or one job, atomically on the UI thread."""
         import json
@@ -96,7 +103,7 @@ class SessionManager:
             ids.add(run.id)
         size = sum(len(json.dumps(run.native, ensure_ascii=False).encode())
                    for run in runs if run.native)
-        if len(ids) > MAX_RUNS or size + self._native_bytes > 32 << 20:
+        if len(ids) > MAX_RUNS or size + self._native_bytes > _MAX_NATIVE_BYTES:
             raise ValueError("Flow session full. Export and clear before adding results.")
         self._native_bytes += size
         self.flow_runs.extend(runs)

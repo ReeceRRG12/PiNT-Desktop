@@ -261,6 +261,15 @@ class NativeViewTests(unittest.TestCase):
         self.assertFalse(tab._sources_stale)
         self.assertIsNone(tab._worker)
 
+    def test_full_native_evidence_budget_prevents_start_even_with_few_runs(self):
+        tab = self.tab
+        tab.session._native_bytes = 32 << 20
+        with patch.object(tab, "_launch") as launch, patch.object(tab, "_say") as say:
+            tab._begin()
+            launch.assert_not_called()
+            self.assertIn("Session full", say.call_args.args[0])
+        self.assertFalse(tab.state.flow_busy)
+
     def test_memory_run_enters_history_once(self):
         self.tap_checking.return_value = True  # In-memory simulation does not use the link.
         tab = self.tab
