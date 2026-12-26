@@ -111,11 +111,11 @@ warnings or launch restrictions may apply. CI builds Windows x64, Apple Silicon
 and Intel packages and runs offline tests. Physical network capture acceptance
 testing and Apple distribution signing/notarisation remain outstanding.
 
-## 2.0.6 in development
+## What's new in 2.0.6
 
 - Port ID ignores withdrawn neighbours. Device searches and exports handle changed addresses, printer subtypes, filtered copies and damaged text.
 - Tap keeps sender and timing evidence separate. Flow reports small UDP losses and refreshes the selected source after adapter changes.
-- See the [local changes](docs/release-notes-2.0.6.md) for the full list.
+- See the [release notes](docs/release-notes-2.0.6.md) for the full list.
 
 ## What's new in 2.0.5
 
@@ -438,6 +438,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v2.0.6](docs/release-notes-2.0.6.md)** | More reliable device discovery, Excel exports, Tap comparisons and Flow reports |
 | **[v2.0.5](docs/release-notes-2.0.5.md)** | Stop stalled LAN speed tests and keep valid results on slower links |
 | **[v2.0.4](docs/release-notes-2.0.4.md)** | AV video path checks, DM-NVX-363 bitrate guidance and shared AV reports |
 | **[v2.0.3](docs/release-notes-2.0.3.md)** | PiNT Tap priority history, passive watch, dropout evidence and local port comparisons |
@@ -504,6 +505,7 @@ PiNT-Desktop/
 - [x] **v2.0.4** adds AV video path tests to PiNT Flow and labels overlapping PiNT Tap observations
 - [x] **v2.0.3** adds priority history, a passive watch, dropout evidence and soundcheck comparisons to PiNT Tap
 - [x] **v2.0.5** updates the bundled Flow client to enforce Stop and time limits and accept delayed results
+- [x] **v2.0.6** fixes discovery, exports, Tap evidence and Flow source selection and reporting
 - [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation
 
 ---
