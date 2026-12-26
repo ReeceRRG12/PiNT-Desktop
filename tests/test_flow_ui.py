@@ -45,6 +45,18 @@ def build_controls(tab, parent):
 
 
 class NavigationTests(unittest.TestCase):
+    def test_export_guidance_identifies_both_redacted_controls(self):
+        with (patch("gui.flow_tab._row"), patch("gui.flow_tab._field"),
+              patch("gui.flow_tab._button"), patch("gui.flow_tab.ctk.CTkFrame"),
+              patch("gui.flow_tab.widgets.TextArea"), patch("gui.flow_tab.widgets.wrap_to"),
+              patch("gui.flow_tab._rate_cards", return_value=(Mock(), [])),
+              patch("gui.flow_tab._label") as label):
+            FlowTab._results(Mock(), Mock())
+        help_text = label.call_args.args[1]
+        self.assertIn("Redacted Flow CSV", help_text)
+        self.assertIn("Copy redacted", help_text)
+        self.assertIn("Flow CSV and the session workbook", help_text)
+
     def test_reopening_flow_keeps_the_current_page_mapped(self):
         pages = {name: Mock() for name in ("Client", "Server", "Results")}
         tab = SimpleNamespace(_pages=pages, _tabs=PretendTabs(), _controls=Mock())

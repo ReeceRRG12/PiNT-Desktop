@@ -285,9 +285,9 @@ class FlowTab:
         _button(export, "Save…", self._save, True).pack_configure(anchor="s")
         _button(export, "Session workbook", self._workbook, width=140).pack_configure(anchor="s")
         widgets.wrap_to(_label(
-            self._exports, "CSV includes all Flow records. JSON and original output use the selected run. "
-            "Redacted copies and CSV omit identifiers, times, free text and raw evidence. "
-            "The session workbook contains identifiers.", 12), self._exports, 0)
+            self._exports, "Both CSV options include all Flow records. JSON and original output use the selected run. "
+            "Flow CSV and the session workbook can identify devices. Copy redacted and Redacted Flow CSV "
+            "omit identifiers, wall times, free text and raw evidence.", 12), self._exports, 0)
         self._select()
 
     def _toggle_details(self):
