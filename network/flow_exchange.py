@@ -324,8 +324,10 @@ def summary(run, redacted=False):
         if leg.loss_percent is not None:
             loss = "<0.01" if 0 < leg.loss_percent < 0.01 else f"{leg.loss_percent:.2f}"
             parts.append(f"{loss}% UDP loss")
-            if leg.lost_packets is not None and leg.packets:
-                parts.append(f"{leg.lost_packets:,}/{leg.packets:,} packets lost")
+            # The receiver count may differ from the sender total used for the percentage.
+            if leg.lost_packets is not None:
+                noun = "packet" if leg.lost_packets == 1 else "packets"
+                parts.append(f"{leg.lost_packets:,} {noun} lost")
         if leg.jitter_ms is not None:
             parts.append(f"{leg.jitter_ms:.3f} ms jitter")
         if leg.retransmits is not None:

@@ -109,6 +109,10 @@ class StockTests(unittest.TestCase):
         rx.update(packets=90, lost_packets=10, lost_percent=10)
         leg = parse_leg(json.dumps(doc))
         self.assertEqual((leg.packets, leg.lost_packets, leg.loss_percent), (90, 10, 10))
+        text = exchange.summary(Run(protocol="UDP", legs=[leg]))
+        self.assertIn("10.00% UDP loss", text)
+        self.assertIn("10 packets lost", text)
+        self.assertNotIn("10/90", text)
         rx.update(packets=0, lost_packets=0, lost_percent=0, bytes=0)
         self.assertIsNone(parse_leg(json.dumps(doc)).loss_percent)
 
@@ -248,7 +252,7 @@ class ExchangeTests(unittest.TestCase):
                           loss_percent=lost / 1000)
                 text = exchange.summary(Run(legs=[leg], protocol="UDP"), redacted=redacted)
                 self.assertIn(expected + " UDP loss", text)
-                self.assertIn(f"{lost}/100,000 packets lost", text)
+                self.assertIn("1 packet lost" if lost == 1 else f"{lost} packets lost", text)
 
     def test_copy_csv_and_redaction(self):
         text = exchange.summary(self.run)
