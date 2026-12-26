@@ -36,6 +36,10 @@ class _Check(Worker):
         self.measured = None
         self._finding = Finding(Card("Opening the adapter"), share=0.0)
 
+    @property
+    def completed(self):
+        return not self.running and self._finding.share is None
+
     def view(self):
         if self.running or self._finding.share is None:
             return self._finding

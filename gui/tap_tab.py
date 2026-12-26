@@ -42,6 +42,7 @@ class TapTab:
         self._journal = Journal()
         self._incidents = ()
         self._closing = self._scan = self._media = self._comparison = None
+        self._previous_samples = {}
 
     def av_period(self, active: bool):
         """Called on the UI thread for live AV tests, including cancellation and teardown."""
@@ -368,7 +369,14 @@ class TapTab:
             self._refuse("Wait for PiNT Flow", "Finish or stop the Flow session before checking, watching or listing streams.")
             return
         self._check, self._refused = check, None
-        if isinstance(check, PortScan):
+        kind = "scan" if isinstance(check, PortScan) else "media"
+        previous = self._scan if kind == "scan" else self._media
+        if previous and previous.completed:
+            self._previous_samples[kind] = previous.link, tap_snapshots.stream_sample(previous)
+        elif (previous and previous.link and kind in self._previous_samples
+              and previous.link != self._previous_samples[kind][0]):
+            del self._previous_samples[kind]
+        if kind == "scan":
             self._scan = check
             self._flows = None
         else:
@@ -423,10 +431,21 @@ class TapTab:
         for worker in (self._listener, self._scan, self._media):
             if worker is None:
                 continue
-            sample = worker.sample() if worker is self._listener else tap_snapshots.stream_sample(worker)
+            link = worker.link
+            if worker is self._listener:
+                sample = worker.sample()
+            elif worker.completed:
+                sample = tap_snapshots.stream_sample(worker)
+            else:
+                # A stopped retry must not erase or relabel the last complete measurement.
+                kind = "scan" if worker is self._scan else "media"
+                old_link, sample = self._previous_samples.get(kind, (None, None))
+                if link is not None and link != old_link:
+                    continue
+                link = old_link
             if sample is not None:
                 samples.append(sample)
-                links.add(worker.link)
+                links.add(link)
         if not samples:
             raise ValueError("No observations available. Listen, list streams or complete a stream measurement first.")
         if len(links) != 1:
@@ -461,6 +480,7 @@ class TapTab:
                 self._closing = self._check
             self._journal, self._incidents = Journal(av_active=self._journal.av_active), ()
             self._scan = self._media = None
+            self._previous_samples.clear()
             self._listener = self._check = self._flows = self._refused = None
             self._vlan.delete(0, "end")
             self._stream_tree.configure(displaycolumns=[name for name in self._scanned if name != "rate"])

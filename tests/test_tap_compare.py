@@ -54,6 +54,32 @@ class ComparisonActions(PageTest):
         fixtures.CheckTests.run_with(self, check, PretendSocket(frames, until=15))
         return check
 
+    def test_stopped_retry_keeps_last_complete_scan_and_measurement_until_new_port(self):
+        previous = self.check(True)
+        scan = self.tab._scan = PortScan("en7")
+        fixtures.CheckTests.run_with(self, scan, PretendSocket([(2, rtp(4))]))
+        expected = self.tab._capture("A", "Hall")
+        for retry in (StreamCheck("en7", previous.group, 5004), PortScan("en7")):
+            with patch.object(retry, "start"):
+                self.tab._run(retry)
+            retry.link = self.link
+            self.tab._stop_check()
+            self.assertEqual(self.tab._capture("A", "Hall"), expected)
+            self.assertEqual(self.tab._check.view().card.value, "Stopped")
+        self.tab._clear()
+        with self.assertRaisesRegex(ValueError, "No observations"):
+            self.tab._capture("B", "Hall")
+
+    def test_stopped_retry_on_different_link_never_reuses_the_old_sample(self):
+        previous = self.check()
+        retry = StreamCheck("en7", previous.group, 5004)
+        with patch.object(retry, "start"):
+            self.tab._run(retry)
+        retry.link = replace(self.link, name="en8")
+        self.tab._stop_check()
+        with self.assertRaisesRegex(ValueError, "No observations"):
+            self.tab._capture("A", "Hall")
+
     def test_full_observation_reopens_with_original_times_and_no_payload(self):
         self.listen()
         scan = self.tab._scan = PortScan("en7")
