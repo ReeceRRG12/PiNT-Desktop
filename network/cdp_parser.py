@@ -34,6 +34,9 @@ def parse_cdp(pkt):
 
     try:
         raw = bytes(pkt)
+        # Ethernet and LLC/SNAP are followed by the CDP version and hold time.
+        if len(raw) >= 26 and raw[23] == 0:
+            return None
         offset = 26
 
         while offset < len(raw) - 4:

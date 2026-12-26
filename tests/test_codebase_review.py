@@ -129,6 +129,11 @@ class PortIdentityTests(unittest.TestCase):
             frame = lldp(*port, (3, ttl.to_bytes(2, "big")))
             self.assertEqual(self.scan(frame, CDP_FRAME)["protocol"], expected)
 
+    def test_announcement_with_expired_cdp_hold_time_cannot_win_a_scan(self):
+        expired = cisco(b"\x20\x00", b"\x02\x00\x00\x00", (1, b"old"), (3, b"Gi1/0/9"))
+        self.assertIsNone(self.scan(expired))
+        self.assertEqual(self.scan(expired, CDP_FRAME)["name"], "sw1")
+
     def test_udld_does_not_end_the_scan(self):
         udld = cisco(b"\x01\x11", b"\x21\x00\x00\x00", (1, b"FOC1234X0AB"), (2, b"Gi1/0/12"),
                      (3, b"\x00\x00\x00\x01\x00\x04PEER\x00\x03Gi1"))
