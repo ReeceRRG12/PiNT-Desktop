@@ -234,7 +234,16 @@ class NativeViewTests(unittest.TestCase):
                 tab.state.attachment.check.assert_called_once_with("current link")
             tab.state.attachment.check.reset_mock()
 
+    def test_adapter_change_in_av_resets_stock_source_on_next_visit(self):
+        self.tab._view = "AV"
+        self.tab._av = Mock()
+        self._check_source_after_adapter_change()
+        self.tab._av.reset.assert_called_with()
+
     def test_adapter_change_in_native_resets_stock_source_on_next_visit(self):
+        self._check_source_after_adapter_change()
+
+    def _check_source_after_adapter_change(self):
         from network.flow_path import Snapshot
         tab = self.tab
         tab._link = Snapshot("en7", ("192.0.2.3",), True)

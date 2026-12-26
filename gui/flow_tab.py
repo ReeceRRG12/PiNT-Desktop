@@ -1169,13 +1169,13 @@ class FlowTab:
         self._dismiss()
         self.state.attachment.clear()
         self._stop_active("Adapter changed. Review the path before starting again.")
+        # A deferred refresh must not keep Use OS route from the previous adapter.
+        self._sources_stale = True
         if self._av and not self._av_live:
             self._av.reset()
         if self._view == "AV":
             self._say("Adapter changed. Review the source before starting again.", t.WARNING)
             return
-        # A deferred refresh must not keep Use OS route from the previous adapter.
-        self._sources_stale = True
         if self._view == "Native":
             if not self.state.flow_busy:
                 self._review_native()
