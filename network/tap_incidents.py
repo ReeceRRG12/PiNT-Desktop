@@ -52,8 +52,8 @@ class Track:
         self.failures = deque(maxlen=128)
         self._rates = {}
         self.trimmed = None
-        self.observations = deque(maxlen=120)
-        self.last_observation = None
+        # Keep numbered and unnumbered evidence distinct at the edges of a mark.
+        self.observations = (deque(maxlen=120), deque(maxlen=120))
         self._av = deque(maxlen=AV_LIMIT)
 
     def _overlaps(self, left, right):
@@ -70,11 +70,13 @@ class Track:
             return tuple((a - self.started, b - self.started) for a, b in self._overlaps(self.started, now))
 
     def observed(self, now, numbered):
-        # One sample per quarter second suffices to show whether packets were visible.
-        if self.last_observation is None or now - self.last_observation >= 0.25:
-            with self.journal.lock:
-                self.observations.append((now, numbered))
-                self.last_observation = now
+        # Retain both edges of each short burst. A mark can cut through it.
+        with self.journal.lock:
+            spans = self.observations[bool(numbered)]
+            if not spans or not 0 <= now - spans[-1][0] < 0.25:
+                spans.append([now, now])
+            else:
+                spans[-1][1] = max(now, spans[-1][1])
 
     def poll(self, now, counter):
         """Return the increase, if known. Never turn a reset into negative loss."""
@@ -253,7 +255,8 @@ class Journal:
                 excluded = True
                 continue
             periods.extend((a - at, b - at) for a, b in track._overlaps(first, last))
-            samples = [numbered for when, numbered in track.observations if left <= when <= right]
+            samples = [numbered for numbered, spans in enumerate(track.observations)
+                       if any(left <= start <= right or left <= end <= right for start, end in spans)]
             seen = track.kind == "scan" or bool(samples)
             coverage.append((track.kind, first - at, last - at, track.target, track.drops is not None,
                              seen, any(samples), track.trimmed is not None and track.trimmed >= left))

@@ -43,6 +43,33 @@ def incident(journal, link, when=100):
 class IncidentTests(unittest.TestCase):
     link = fixtures.ListenerTests.link
 
+    def test_packet_either_side_of_window_edge_preserves_loss_evidence(self):
+        for end in (1.01, 1.10, 1.20):
+            journal = Journal()
+            meter = Meter(5004)
+            meter.track = journal.begin("watch", self.link, 0, 0)
+            for number, when in ((1, 0.90), (3, end)):
+                frame = rtp(number)
+                meter.add(frame, len(frame), when)
+            meter.track.finish(end + 0.05)
+            journal.mark(11, self.link)
+            result, = journal.incidents(21)
+            self.assertIn("1 missing RTP", result.text())
+            self.assertNotIn("no stream evidence", result.text())
+            self.assertNotIn("packet loss unavailable", result.text())
+
+    def test_samples_just_outside_the_window_do_not_count_as_coverage(self):
+        journal = Journal()
+        watch = journal.begin("watch", self.link, 0, 0)
+        watch.observed(1.05, True)
+        watch.observed(1.18, False)
+        journal.mark(11.1, self.link)
+        journal.mark(11.2, self.link)
+        watch.observed(21.21, True)
+        later, earlier = journal.incidents(22)
+        self.assertIn("no stream evidence", later.text())
+        self.assertIn("packet loss unavailable", earlier.text())
+
     def test_correlated_evidence_around_mark(self):
         result = incident(Journal(), self.link)
         events = [(e.at, e.kind) for _, e in result.events]
