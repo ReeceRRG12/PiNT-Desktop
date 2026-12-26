@@ -156,6 +156,27 @@ class ToolTests(unittest.TestCase):
             snapshot.return_value = Snapshot()
             self.assertIsNone(_find_psutil_iface(device))
 
+    def test_adapter_picker_opens_with_the_current_row_in_view(self):
+        rows = interface_picker._AdapterRows.__new__(interface_picker._AdapterRows)
+        rows._adapters = [dict(recommended=False, ip="192.0.2.3", type="Ethernet",
+                               description=f"Adapter {index}", mac=MAC) for index in range(10)]
+        rows._stop, rows.clear, rows.configure, rows.create_text = (Mock() for _ in range(4))
+        rows.px, rows.winfo_width = int, lambda: 580
+        total, visible = 634, 192
+        rows.yview = lambda: (0, visible / total)
+        rows.yview_moveto = Mock()
+        with (patch.object(interface_picker, "Pill"), patch.object(interface_picker, "Icon"),
+              patch.object(interface_picker.font, "Font"), patch.object(interface_picker.widgets, "shorten")):
+            rows.chosen = 0
+            rows.paint()
+            rows.yview_moveto.assert_not_called()
+            rows.chosen = 9
+            rows.paint()
+        rows.yview_moveto.assert_called_once()
+        top = rows.yview_moveto.call_args.args[0] * total
+        self.assertLessEqual(top, 9 * rows._step())
+        self.assertGreaterEqual(top + visible, total - 1)
+
     def test_change_reads_the_adapters_again_but_launch_does_not(self):
         with patch.object(adapters, "refresh") as refresh, patch(
                 "scapy.all.conf", SimpleNamespace(ifaces={})), patch(

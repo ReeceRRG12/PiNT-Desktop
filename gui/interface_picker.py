@@ -210,6 +210,8 @@ class _AdapterRows(Drawn):
                 self.create_text(width - px(18), y + px(40), anchor="e", text="Recommended",
                                  fill=theme.SUCCESS, font=small)
 
+        self._reveal()
+
     def _point(self, row):
         for changed, colour in ((self._near, theme.PANEL), (row, theme.RAISED)):
             if changed is not None and self._near != row:
@@ -217,7 +219,10 @@ class _AdapterRows(Drawn):
         self._near = row
 
     def _choose(self, row):
-        if row is None or row == self.chosen:
+        if row is None:
+            return
+        if row == self.chosen:
+            self._reveal()
             return
         self.chosen, start, end = row, self._top, row * self._step()
 
@@ -226,12 +231,19 @@ class _AdapterRows(Drawn):
             self._light.place(0, self._top)
         self._stop()
         self._stop = motion.animate(self, 180, move)
-        # Keep a row chosen from the keyboard in sight.
-        total, (first, last) = self._step() * len(self._adapters), self.yview()
-        if end < first * total:
-            self.yview_moveto(end / total)
-        elif end + self._step() > last * total + self.px(self._GAP) + 1:
-            self.yview_moveto((end + self._step()) / total - (last - first))
+        self._reveal()
+
+    def _reveal(self):
+        # Return confirms this row even before the first arrow key press.
+        step = self._step()
+        total = step * len(self._adapters) - self.px(self._GAP)
+        first, last = self.yview()
+        top = self.chosen * step
+        bottom = top + self.px(self._ROW)
+        if top < first * total:
+            self.yview_moveto(top / total)
+        elif bottom > last * total + 1:
+            self.yview_moveto(bottom / total - (last - first))
 
 
 class InterfacePicker:
