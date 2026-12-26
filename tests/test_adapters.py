@@ -349,6 +349,17 @@ class ArpSweepTests(unittest.TestCase):
         self.assertEqual(self.opened.call_args.kwargs["filter"], "arp and arp[7] = 2")
         self.assertTrue(lan.closed)
 
+    def test_address_change_during_sweep_only_warns_if_sender_disappears(self):
+        original = rows(("198.51.100.9", "255.255.255.0"))
+        extra = rows(("192.0.2.9", "255.255.255.0"))
+        for final, warn in ((extra, True), (extra + original, False)):
+            self.addresses = original
+            lan, warning = PretendLan("198.51.100.1"), Mock()
+            lan.close = lambda: setattr(self, "addresses", final)
+            self.assertEqual([ip for ip, _ in self.sweep(lan, warning_callback=warning)],
+                             ["198.51.100.1"])
+            self.assertEqual(warning.called, warn)
+
     def test_request_is_a_valid_arp_frame(self):
         from scapy.all import ARP, Ether
         lan = PretendLan()

@@ -111,4 +111,6 @@ def _sweep(targets, iface, timeout):
     after = snapshot(adapter.network_name)
     if after.mac != snap.mac or after.up is False:
         return found, "The adapter lost its link before the search finished."
+    if not source.is_unspecified and all(item.ip != source for item in adapters.networks(snap.name)):
+        return found, "The adapter lost its IPv4 address before the search finished."
     return found, ""
