@@ -11,7 +11,7 @@ from network.tap_streams import _Sender
 class RTPSequenceTests(unittest.TestCase):
     @staticmethod
     def stream(*numbers):
-        sender = _Sender(0, 46)
+        sender = _Sender(0)
         for number in numbers:
             header = struct.pack("!BBHII", 0x80, 97, number, 0, 1)
             sender.rtp(header, 0)

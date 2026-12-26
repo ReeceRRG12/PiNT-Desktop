@@ -1,18 +1,22 @@
 """PiNT Tap: the IGMP querier, PTP clocks, Dante devices and multicast streams at one switch port."""
 
 from datetime import datetime
+from time import monotonic
 
 import customtkinter as ctk
 
 from gui import motion, theme, widgets
 from gui.history import History
 from gui.interface_picker import get_iface_display
-from network import tap_streams
-from network.tap_checks import PortScan, StreamCheck
+from gui.tap_compare import Comparison, evidence_text
+from network import tap_qos, tap_snapshots, tap_streams
+from network.tap_checks import PortScan, StreamCheck, StreamWatch
+from network.tap_incidents import Journal, Track
 from network.tap_listener import Listener
 from network.tap_state import QUERY_WAIT, Card, report, span
 
-_VIEWS = {"Overview": "Overview", "Streams": "Streams", "Clocks": "Clocks", "Querier": "Querier"}
+_VIEWS = {"Overview": "Overview", "Streams": "Streams", "Clocks": "Clocks", "Querier": "Querier",
+          "Priority": "Priority", "Incidents": "Incidents", "Compare": "Compare"}
 _COLOURS = {"good": theme.SUCCESS, "warn": theme.WARNING, "bad": theme.ERROR, "dim": theme.FG_HINT}
 _TICK, _CHECK_TICK = 500, 200
 _IDLE = Card("Ready to listen",
@@ -20,8 +24,8 @@ _IDLE = Card("Ready to listen",
              f"settings. Allow {span(QUERY_WAIT)} for a querier to appear.")
 _UNCHECKED = Card("Not checked", level="dim")
 _STREAM_IDLE = Card("Check a stream, or list what arrives",
-                    "Select a row or enter an address. PiNT listens first. If it needs to join a group, "
-                    "it leaves afterwards. Use a port carrying no live production traffic.")
+                    "Select a row or enter an address. Check stream can join a quiet group. Use a spare port. "
+                    "Watch only measures traffic already arriving here.")
 _CLOCK_HELP = ("Each clock domain should have one leader. AES67 adds a PTPv2 leader beside the PTPv1 one, "
                "so one of each is normal.")
 _QUERIER_HELP = ("With IGMP snooping on, each VLAN needs one querier to keep multicast flowing. A querier cannot "
@@ -35,6 +39,9 @@ class TapTab:
         self._refused = None  # Why the last check did not start. It stays until the next one does.
         self._rows, self._names = {}, {}
         self._unbuilt = parent
+        self._journal = Journal()
+        self._incidents = ()
+        self._closing = self._scan = self._media = self._comparison = None
 
     def on_show(self):
         """Build the page when it is first opened, so it does not slow down the launch."""
@@ -60,6 +67,9 @@ class TapTab:
         self._stop_btn = widgets.secondary_button(footer, "Stop", self._stop, width=130, text_color=theme.ERROR)
         self._copy_btn = widgets.secondary_button(footer, "Copy for IT", self._copy, width=104)
         self._copy_btn.pack(side="right", padx=10)
+        self._mark_btn = widgets.secondary_button(footer, "Mark dropout", self._mark, width=118,
+                                                   text_color=theme.WARNING)
+        self._mark_btn.pack(side="right")
         self._status = widgets.toolbar_status(footer, "Not listening")
         self._status.pack_configure(padx=(16, 8), pady=16)
 
@@ -70,6 +80,9 @@ class TapTab:
         self._build_streams(self._pages["Streams"])
         self._build_clocks(self._pages["Clocks"])
         self._build_querier(self._pages["Querier"])
+        self._build_priority(self._pages["Priority"])
+        self._timeline = self._evidence(self._pages["Incidents"], "Latest five dropouts   ·   Newest first")
+        self._comparison = Comparison(self._pages["Compare"], self._capture, self._redacted, self._clear)
 
     def _build_overview(self, page):
         self._verdict = self._card(page, size=20)
@@ -87,20 +100,33 @@ class TapTab:
         tools = widgets.card(page)
         tools.pack(fill="x")
         row = ctk.CTkFrame(tools, fg_color="transparent", corner_radius=0)
-        row.pack(fill="x", padx=18, pady=14)
-        self._address = widgets.field(row, "Multicast address", widgets.entry, width=152,
+        row.pack(fill="x", padx=12, pady=(10, 4))
+        self._address = widgets.field(row, "Multicast address", widgets.entry, width=140,
                                       placeholder_text="239.69.1.20")
-        self._port = widgets.field(row, "Port", widgets.entry, width=68, placeholder_text="Any")
-        self._vlan = widgets.field(row, "VLAN", widgets.entry, width=88, placeholder_text="Any")
-        for box in (self._address, self._port, self._vlan):
-            box.bind("<Return>", lambda event: self._check_stream(), add="+")
-        self._check_btn = widgets.primary_button(row, "Check stream", self._check_stream, width=124)
+        self._port = widgets.field(row, "Port", widgets.entry, width=62, placeholder_text="Any")
+        self._vlan = widgets.field(row, "VLAN", widgets.entry, width=86, placeholder_text="Any")
+        self._check_btn = widgets.primary_button(row, "Check stream", self._check_stream, width=110)
         self._check_btn.pack(side="left", anchor="s")
-        self._scan_btn = widgets.secondary_button(row, "List arriving streams", self._scan_port, width=164)
+        self._watch_btn = widgets.secondary_button(row, "Watch 2 min", self._watch_stream, width=108)
+        self._watch_btn.pack(side="left", padx=6, anchor="s")
+        self._scan_btn = widgets.secondary_button(row, "List streams", self._scan_port, width=105)
         self._scan_btn.pack(side="right", anchor="s")
+        self._label(tools, 12, theme.FG_DIM, text="Check may join for 10 s of measurement. "
+                    "Watch and List only listen.").pack(fill="x", padx=14, pady=(0, 8))
 
-        self._found = self._card(page, size=17)
-        self._found[0].pack(fill="x", pady=10)
+        # Keep a selectable stream row in very short windows. Only the result needs to scroll.
+        results = widgets.scroll_area(page)
+        results.pack(fill="x", pady=8)
+        self._found = self._card(results, size=17)
+        self._found[0].pack(fill="x")
+
+        def fit(_event):
+            space = page.winfo_height() - tools.winfo_height() - theme.px(112)
+            height = max(theme.px(52), min(results.winfo_reqheight(), space))
+            results.configure(height=height / results._get_widget_scaling())
+
+        for area in (results, results.master, page):
+            area.bind("<Configure>", fit, add="+")
         self._share = widgets.SignalLine(self._found[0], 1, theme.PANEL)
         self._share.pack(fill="x", padx=18, pady=(0, 8))
         self._facts = ctk.CTkFrame(self._found[0], fg_color="transparent", corner_radius=0)
@@ -149,6 +175,29 @@ class TapTab:
         # Keep a conflict in sight on a narrow window.
         self._clock_tree.configure(displaycolumns=(
             "clock", "leader", "status", "missed", "mark", "address", "rank", "followers", "identity"))
+
+    def _build_priority(self, page):
+        self._help(page, tap_qos.LIMIT)
+        self._media_marks, self._sync_marks = [
+            self._evidence(page, title) for title in ("Media DSCP", "PTP Sync DSCP")]
+
+    def _evidence(self, page, title):
+        self._label(page, 14, theme.ACCENT, "bold", title).pack(fill="x", pady=(2, 6))
+        area = widgets.TextArea(page, height=72, border_spacing=12, state="disabled")
+        area.pack(fill="both", expand=True, pady=(0, 10))
+        return area
+
+    def _show_priority(self, view, finding):
+        for area, worker, items, origin, empty in (
+                (self._media_marks, self._media or self._check, finding.priorities, "first measured packet",
+                 "Check a stream to measure its priority marks."),
+                (self._sync_marks, self._listener, view.priorities if view else (), "start of listening",
+                 "No Sync messages recorded. Start listening to check the clocks.")):
+            if items:
+                heading = f"{self._adapter(worker)}   ·   Seconds from {origin}"
+                evidence_text(area, "\n".join([heading, *tap_qos.lines(items)]).rstrip())
+            else:
+                evidence_text(area, empty)
 
     def _build_querier(self, page):
         top = ctk.CTkFrame(page, fg_color="transparent", corner_radius=0)
@@ -213,23 +262,28 @@ class TapTab:
 
     @property
     def checking(self):
-        return self._check is not None and self._check.running
+        return bool(self._check and (self._check.running or getattr(self._check, "closing", False) is True)
+                    or self._closing and self._closing.closing)
 
     @property
     def busy(self):
         return self.listening or self.checking
 
     def _show(self, name):
+        self._page = name
         self._tabs.select(name)
         for key, page in self._pages.items():
             if key != name:
                 page.pack_forget()
         self._pages[name].pack(fill="both", expand=True)
+        if name in ("Priority", "Incidents"):
+            self._render()
 
     def _start(self):
         if self.listening:
             return
         self._listener = Listener(self._state.selected_iface)
+        self._listener.journal = self._journal
         self._listener.start()
         self._progress.start(calm=True)
         self._tick()
@@ -237,6 +291,8 @@ class TapTab:
     def _stop(self):
         if self._listener:
             self._listener.stop()
+        if self._check and self._check.running:
+            self._check.stop()
         self._tick()
 
     def _nudge(self):
@@ -253,9 +309,13 @@ class TapTab:
                 box.delete(0, "end")
                 box.insert(0, text)
 
-    def _check_stream(self):
+    def _watch_stream(self):
+        self._check_stream(watch=True)
+
+    def _check_stream(self, watch=False):
         if self.checking:
-            self._stop_check()
+            if self._check and self._check.running and watch == isinstance(self._check, StreamWatch):
+                self._stop_check()
             return
         # The port can also come after the address, as in 239.69.1.20:5004.
         address, _, port = self._address.get().strip().partition(":")
@@ -271,8 +331,9 @@ class TapTab:
         if problem:
             self._refuse("Check the address", problem)
         else:
-            self._run(StreamCheck(self._state.selected_iface, address, int(port) if port else None,
-                                  int(vlan) if vlan else None))
+            worker = StreamWatch if watch else StreamCheck
+            self._run(worker(self._state.selected_iface, address, int(port) if port else None,
+                             int(vlan) if vlan else None))
 
     def _scan_port(self):
         if self.checking:
@@ -281,10 +342,18 @@ class TapTab:
             self._run(PortScan(self._state.selected_iface))
 
     def _run(self, check):
+        if self.checking:
+            return
         if self._state.flow_busy:
             self._refuse("Wait for PiNT Flow", "A speed test fills the link, so a stream would look worse than it is.")
             return
         self._check, self._refused = check, None
+        if isinstance(check, PortScan):
+            self._scan = check
+            self._flows = None
+        else:
+            self._media = check
+        check.journal = self._journal
         check.start()
         self._tick()
 
@@ -293,21 +362,83 @@ class TapTab:
         self._tick()
 
     def _stop_check(self):
-        self._check.stop()
+        if self._check:
+            self._check.stop()
+        self._tick()
+
+    def _mark(self):
+        # Marking never starts a worker, renews a subscription or changes the check deadline.
+        when = monotonic()
+        link = next((w.link for w in (self._check, self._listener) if w and w.running and w.link), None)
+        self._journal.mark(when, link)
+        self._show("Incidents")
+        self._timeline.yview_moveto(0)
         self._tick()
 
     def _copy(self):
         view, finding = self._listener and self._listener.view(), self._check and self._check.view()
+        parts = [item.text(brief=True) for item in self._journal.incidents(monotonic())[:1]]
         if view or finding:
             now = datetime.now()
-            widgets.copy_to_clipboard(self._root, report(
-                view, self._adapter(self._listener if view else self._check), f"{now.day} {now:%B %Y, %H:%M}",
-                tap_streams.report(self._streams(view), finding)), "Summary copied")
+            notes = tap_streams.report(self._streams(view), finding)
+            for worker in (self._listener, self._scan, self._media):
+                track = getattr(worker, "track", None)
+                if isinstance(track, Track):
+                    end = track.ended if track.ended is not None else monotonic()
+                    notes.append(f"  {track.kind.capitalize()} on {worker.link.name} from {track.utc} "
+                                 f"for {end - track.started:.1f} s")
+            if view and finding and self._listener.link != self._check.link:
+                notes.insert(0, "Different adapters. Stream and listener results cannot be correlated.")
+            parts.append(report(view, self._adapter(self._listener if view else self._check),
+                                f"{now.day} {now:%B %Y, %H:%M}", notes))
+        if parts:
+            widgets.copy_to_clipboard(self._root, "\n\n".join(parts), "Summary copied")
+
+    def _capture(self, label, location):
+        if self.checking:
+            raise ValueError("Wait for the scan or measurement to finish before taking a snapshot.")
+        samples, links = [], set()
+        for worker in (self._listener, self._scan, self._media):
+            if worker is None:
+                continue
+            sample = worker.sample() if worker is self._listener else tap_snapshots.stream_sample(worker)
+            if sample is not None:
+                samples.append(sample)
+                links.add(worker.link)
+        if not samples:
+            raise ValueError("No observations available. Listen, list streams or complete a stream measurement first.")
+        if len(links) != 1:
+            raise ValueError("These results came from different adapters or addresses. Use New port and repeat.")
+        link, = links
+        return tap_snapshots.Observation(label, location, link.name, tuple(samples))
+
+    def _redacted(self):
+        parts = [item.text(redacted=True) for item in self._journal.incidents(monotonic())[:1]]
+        try:
+            current = self._capture("Current", "Local")
+        except ValueError:
+            if not parts:
+                raise
+            parts.append("Incident only. No completed, comparable observation included.")
+        else:
+            parts.append(tap_snapshots.redacted(current))
+        return "\n\n".join(parts)
+
+    def _clear(self):
+        if self.busy:
+            raise ValueError("Stop listening and finish or stop the stream check before changing port.")
+        self.on_interface_changed()
 
     def on_interface_changed(self):
         """Results from the old adapter would be misleading beside the new one."""
-        if self._listener or self._check:
+        if self._comparison:
+            self._comparison.reset()
+        if self._listener or self._check or self._incidents:
             self.stop_workers(wait=0)
+            if getattr(self._check, "closing", False) is True:
+                self._closing = self._check
+            self._journal, self._incidents = Journal(), ()
+            self._scan = self._media = None
             self._listener = self._check = self._flows = self._refused = None
             self._vlan.delete(0, "end")
             self._stream_tree.configure(displaycolumns=[name for name in self._scanned if name != "rate"])
@@ -324,17 +455,21 @@ class TapTab:
         for worker in (self._listener, self._check):
             if worker:
                 worker.stop()
+        if self._closing:
+            self._closing.wait(wait)
         if self._check:
             self._check.wait(wait)  # It still has to leave its stream, which could be filling the port.
 
     # ── Display ───────────────────────────────────────────────────────────────
 
     def _tick(self):
+        if self._closing and not self._closing.closing:
+            self._closing = None  # Release the old adapter's measurements after the leave.
         if self._timer:
             self._root.after_cancel(self._timer)
             self._timer = None
         self._render()
-        if self.busy:
+        if self.busy or self._incidents and self._incidents[0].remaining:
             self._timer = self._root.after(_CHECK_TICK if self.checking else _TICK, self._tick)
         self._indicator(self.busy)
 
@@ -348,7 +483,8 @@ class TapTab:
         return self._names[link]
 
     def _streams(self, view):
-        return tap_streams.table(view.streams if view else (), self._flows)
+        same_link = not view or not self._scan or self._scan.link == self._listener.link
+        return tap_streams.table(view.streams if view else (), self._flows if same_link else None)
 
     def _render(self):
         listener, listening = self._listener, self.listening
@@ -380,9 +516,18 @@ class TapTab:
         self._set_status(view, message, listening)
         self._render_check(view)
 
+        self._incidents = self._journal.incidents(monotonic())
+        if self._page == "Incidents":
+            evidence_text(self._timeline, "\n\n".join(item.text() for item in self._incidents) or
+                       "Mark dropout when you hear a fault. Tap shows the 10 seconds before and after. "
+                       "Marking starts no capture. Use Start listening for clock and IGMP evidence, "
+                       "and Watch for a stream already reaching this port.")
         waiting = nudge.value == "Waiting for an answer"
         self._enable(self._nudge_btn, bool(view) and listening and not waiting)
-        self._enable(self._copy_btn, bool(view or self._check and not self.checking))
+        self._enable(self._copy_btn, bool(self._incidents or view or self._check and not self.checking))
+        stop = "Stop both" if listening and self.checking else "Stop"
+        if self._stop_btn.cget("text") != stop:
+            self._stop_btn.configure(text=stop)
         shown, hidden = ((self._stop_btn, self._start_btn) if listening else (self._start_btn, self._stop_btn))
         if not shown.winfo_manager():
             hidden.pack_forget()
@@ -395,11 +540,16 @@ class TapTab:
             self._flows = finding.flows
             self._stream_tree.configure(displaycolumns=self._scanned)
         self._show_finding(self._refused or finding)
+        if self._page == "Priority":
+            self._show_priority(view, self._media.view() if self._media else finding)
         self._fill(self._stream_tree, self._streams(view))
         scanning = checking and isinstance(check, PortScan)
+        watching = checking and isinstance(check, StreamWatch)
+        measuring = checking and not scanning and not watching and check is not None
         for button, mine, start, stop in (
-                (self._check_btn, checking and not scanning, "Check stream", "Stop check"),
-                (self._scan_btn, scanning, "List arriving streams", "Stop listing")):
+                (self._check_btn, measuring, "Check stream", "Stop check"),
+                (self._watch_btn, watching, "Watch 2 min", "Stop watch"),
+                (self._scan_btn, scanning, "List streams", "Stop listing")):
             text = stop if mine else start
             if button.cget("text") != text:
                 button.configure(text=text)
@@ -432,6 +582,11 @@ class TapTab:
             text, colour = f"{message} Results are from {self._adapter(self._listener)}.", theme.ERROR
         else:
             text = f"Stopped after {span(view.elapsed)}. Results are from {self._adapter(self._listener)}."
+        if self.checking and not listening and not message:
+            if isinstance(self._check, StreamWatch):
+                text = "Passive watch running. Stop on Streams."
+            elif not view:
+                text = "Stream measurement running. Stop on Streams."
         self._put(self._status, text, colour)
 
     @staticmethod

@@ -22,6 +22,7 @@ import re
 from time import strftime
 from typing import NamedTuple
 
+from network import tap_qos
 from network.tap_packets import (
     ANY, DANTE_TYPES, Follow, Join, Lead, Notice, Query, Reply, Sync, clean, hardware)
 from network.tap_sdp import Stream, describe
@@ -87,6 +88,7 @@ class View:
     changes: tuple[str, ...] = ()
     beats: tuple[str, ...] = ()  # One level for every BEAT seconds, oldest first.
     streams: tuple[Announced, ...] = ()
+    priorities: tuple[tap_qos.Priority, ...] = ()
 
 
 class _Recent(OrderedDict):
@@ -95,6 +97,7 @@ class _Recent(OrderedDict):
     def __init__(self, limit):
         super().__init__()
         self.limit = limit
+        self.truncated = False
 
     def touch(self, key, make):
         if key in self:
@@ -102,6 +105,7 @@ class _Recent(OrderedDict):
         else:
             self[key] = make()
             if len(self) > self.limit:
+                self.truncated = True
                 self.popitem(last=False)
         return self[key]
 
@@ -145,9 +149,9 @@ class _Leader:
 class _Beat:
     """How one clock's Sync messages have arrived, in steps of BEAT seconds."""
     sequence: int
-    dscp: int
     last: float
     captured: float
+    marks: tap_qos.Marks = field(default_factory=tap_qos.Marks)
     missing: dict = field(default_factory=dict)  # Distance behind sequence -> bar that counted the loss.
     gaps: deque = field(default_factory=lambda: deque(maxlen=99))
     steps: deque = field(default_factory=lambda: deque(maxlen=_STEPS))  # [number, heard, missed, longest gap]
@@ -267,8 +271,8 @@ def _txt(data):
 
 
 class TapState:
-    def __init__(self, started, network=None, mac="", wall=lambda: strftime("%H:%M:%S")):
-        self.started = started
+    def __init__(self, started, network=None, mac="", wall=lambda: strftime("%H:%M:%S"), *, track=None):
+        self.started, self.track = started, track
         self.joined = None  # Set by the listener once it has asked for the PTP groups.
         self._network, self._mac, self._wall = network, _identity(mac), wall
         self._queriers = _Recent(64)
@@ -316,6 +320,9 @@ class TapState:
         return self._nudge is not None and self._nudge[2] is not None
 
     def _query(self, event, now):
+        if self.track:
+            target = "general" if event.group == ANY else f"for {event.group}"
+            self.track.add(now, "query", f"IGMPv{event.version} query {target} from {event.source} {_place(event.vlan)}")
         kind = "check" if event.group != ANY else "proxy" if event.source == ANY else "general"
         if self._nudge and event.group == self._nudge[0] and self._nudge[2] is None:
             self._nudge[2] = event.source
@@ -343,6 +350,7 @@ class TapState:
         if event.clock not in domain.leaders and len(domain.leaders) == _LEADERS:
             oldest = next(iter(domain.leaders.values()))
             if now - oldest.last <= oldest.hold:
+                domain.leaders.truncated = True
                 return  # Making room would forget a leader that is still active, and hide the conflict.
         leader = domain.leaders.touch(event.clock, lambda: _Leader(event.clock, event.version, now, now))
         self._expire(key, leader, now)
@@ -355,23 +363,41 @@ class TapState:
                 domain.first = now
             if not already or not domain.starts:
                 domain.starts.append(now)
-            self._changes.append((self._wall(), key, leader.clock,
-                                  "was leading when first heard" if already else "started leading"))
+            self._change(now, key, leader.clock, "was leading when first heard" if already else "started leading")
         leader.last, leader.rank, leader.interval = now, event.rank, event.interval
         leader.sources.touch(event.source, list)[:] = event.sender, now
+
+    def _change(self, now, key, clock, what):
+        self._changes.append((self._wall(), key, clock, what))
+        if self.track:
+            kind = "quiet" if what == "went quiet" else "leader"
+            self.track.add(now, kind, f"{self._clock_name(key)} leader {_identity(clock)} {what}")
 
     def _expire(self, key, leader, now):
         if not leader.quiet and now - leader.last > leader.hold:
             leader.quiet = True
-            self._changes.append((self._wall(), key, leader.clock, "went quiet"))
+            self._change(now, key, leader.clock, "went quiet")
 
     def _sync(self, event, now, captured):
         beats, number = self._domains.touch((event.vlan, event.version, event.domain), _Domain).beats, int(
             (now - self.started) // BEAT)
-        beat = beats.get(event.sender)
-        if beat is None or now - beat.last > HOLD:
-            beat = beats.touch(event.sender, lambda: _Beat(event.sequence, event.dscp, now, captured))
-            beat.sequence, beat.dscp, beat.last, beat.captured = event.sequence, event.dscp, now, captured
+        key = event.source, event.sender
+        beat = beats.get(key)
+        first = beat is None
+        if first:
+            beat = beats.touch(key, lambda: _Beat(event.sequence, now, captured))
+        # DSCP describes each observed packet, including duplicates and late arrivals.
+        if self.track:
+            self.track.observed(now, True)
+        if self.track and (first or beat.marks.current != event.dscp):
+            who = f"PTPv{event.version} {event.domain} Sync {event.sender} from {event.source} {_place(event.vlan)}"
+            if first:
+                self.track.add(now, "clock", f"First {who}, DSCP {event.dscp}")
+            else:
+                self.track.add(now, "clock_mark", f"{who}, DSCP {beat.marks.current} to {event.dscp}")
+        beat.marks.add(event.dscp, now - self.started)
+        if first or now - beat.last > HOLD:
+            beat.sequence, beat.last, beat.captured = event.sequence, now, captured
             beat.missing.clear()
             beat.note(number)
             return
@@ -383,16 +409,18 @@ class TapState:
             bar = beat.missing.pop(0x10000 - step, None)
             if bar is not None:
                 bar[2] -= 1
+                if self.track:
+                    self.track.add(now, "repair", f"Late Sync from {event.source} filled a gap", 1)
                 beat.note(number)
             return
         if beat.missing:
             beat.missing = {behind + step: bar for behind, bar in beat.missing.items()
                             if behind + step <= _LATE_SYNC}
         gap, usual = captured - beat.captured, beat.usual
-        if abs(gap - (now - beat.last)) > 0.5:  # This computer's clock was corrected, or gave no time.
+        if gap <= 0 or abs(gap - (now - beat.last)) > 0.5:  # This computer's clock was corrected, or gave no time.
             gap = now - beat.last
-        beats.move_to_end(event.sender)
-        beat.sequence, beat.dscp, beat.last, beat.captured = event.sequence, event.dscp, now, captured
+        beats.move_to_end(key)
+        beat.sequence, beat.last, beat.captured = event.sequence, now, captured
         if now < self._deaf_until:
             beat.note(number)
             return
@@ -400,9 +428,12 @@ class TapState:
         # message must also have left a space in time.
         restarted = usual is None or step > 3 * gap / usual + 3
         lost = 0 if restarted else max(0, min(step, round(gap / usual)) - 1)
-        if not lost:
+        if not lost and gap > 0:
             beat.gaps.append(gap)
         beat.note(number, lost, gap)
+        if lost and self.track:
+            self.track.add(now, "sync", f"{lost} missed Sync from {event.source} {_place(event.vlan)}, "
+                           f"PTPv{event.version} {event.domain} ID {event.sender}", lost)
         if restarted:
             beat.missing.clear()
         for behind in range(1, min(lost, _LATE_SYNC) + 1):
@@ -464,6 +495,11 @@ class TapState:
         elapsed = now - self.started
         rows, heard = self._device_rows(now)
         key, _, delivery = self._delivery(now)
+        if self.track and self.track.known_drops:
+            delivery = Card("Local capture drops", f"At least {self.track.known_drops:,} dropped locally. "
+                            "Clock loss cannot be judged reliably.", "warn")
+        elif self.track and self.track.drops is None:
+            delivery = Card(delivery.value, delivery.note + ". Local drops unknown.", delivery.level)
         self._measured = key or self._measured  # Keep the history on show after a clock stops.
         measured = self._domains.get(self._measured)
         return View(
@@ -473,15 +509,21 @@ class TapState:
             rows, self._clock_rows(now), self._querier_rows(now),
             tuple(f"{when}  {self._clock_name(key)}: {self._leader_name(key[0], clock)} {what}"
                   for when, key, clock, what in reversed(self._changes)),
-            measured.history(int(elapsed // BEAT)) if measured else (), self._streams(now))
+            measured.history(int(elapsed // BEAT)) if measured else (), self._streams(now),
+            tuple(item for item, _ in self.sync_sources()))
+
+    def sync_sources(self):
+        for (vlan, version, name), domain in self._domains.items():
+            for (source, sender), beat in domain.beats.items():
+                yield beat.marks.result(vlan, source, version=version, domain=name, sender=sender), beat
 
     def _delivery(self, now):
         """Judge how the clock messages arrive. Return the domain, clock and card with the most to say."""
         found = []
         for key, domain in sorted(self._domains.items(), key=lambda item: (item[0][1], item[0][0] or 0, item[0][2])):
             for leader in domain.active(now):
-                for sender, _ in leader.sources.values():
-                    beat = domain.beats.get(sender)
+                for source, (sender, _) in leader.sources.items():
+                    beat = domain.beats.get((source, sender))
                     if beat and now - beat.last <= leader.hold:
                         found.append((key, beat, self._judge(key, beat, now)))
         if not found:
@@ -495,14 +537,15 @@ class TapState:
             return Card("Measuring", f"Counting {self._clock_name(key)} messages", "dim")
         rate = f"{1 / usual:.3g} a second" if usual < 0.9 else f"one every {usual:.2g} s"
         if missed * 1000 > total:
-            return Card(f"{missed:,} missed", f"{missed:,} of {total:,} {self._clock_name(key)} messages were sent "
-                        "but never arrived", "bad" if missed * 100 > total else "warn")
+            return Card(f"{missed:,} missed", f"{missed:,} of {total:,} {self._clock_name(key)} messages "
+                        "missing from the capture", "bad" if missed * 100 > total else "warn")
         note = f"{missed:,} of {total:,} messages missed" if missed else f"None of {total:,} messages missed"
         if longest > max(4 * usual, usual + 0.2):
             return Card("Uneven", f"{note}, but one came {longest:.2g} s after the last. Usually {rate}", "warn")
-        if key[1] == 1 and not beat.dscp:
-            return Card(_UNMARKED, f"{note}. Dante hardware marks them CS7, so check QoS unless a "
-                                   "computer is leading", "warn")
+        if beat.marks.changes:
+            return Card("Steady", f"{note}. DSCP varied. See Priority for timings.", "good")
+        if key[1] == 1 and not beat.marks.current:
+            return Card(_UNMARKED, f"{note}. Software clocks can send unmarked Sync messages.", "good")
         return Card("Steady", f"{note}, {rate}", "good")
 
     def _streams(self, now):
@@ -692,8 +735,8 @@ class TapState:
                     status, level = f"Conflict, active for {span(now - leader.since)}", "bad"
                 else:
                     status, level = f"Active for {span(now - leader.since)}", "good"
-                beat = max((domain.beats[sender] for sender, _ in leader.sources.values()
-                            if sender in domain.beats), key=lambda item: item.last, default=None)
+                beat = max((domain.beats[source, sender] for source, (sender, _) in leader.sources.items()
+                            if (source, sender) in domain.beats), key=lambda item: item.last, default=None)
                 heard, missed, _ = beat.lately(now - self.started) if beat else (0, 0, 0)
                 if beat and level == "good" and self._judge(key, beat, now).level in ("warn", "bad"):
                     level = "warn"
@@ -702,7 +745,7 @@ class TapState:
                     leader.rank, "" if leader.quiet else str(followers), status,
                     _identity(leader.clock),
                     f"{missed:,} of {heard + missed:,}" if heard >= 20 else "",
-                    marking(beat.dscp) if beat else ""), level))
+                    beat.marks.summary if beat else ""), level))
         return tuple(rows)
 
     def _querier_rows(self, now):
@@ -871,10 +914,13 @@ class TapState:
 
         key, beat, _ = self._delivery(now)
         heard, missed, _ = beat.lately(elapsed) if beat else (0, 0, 0)
+        if self.track and self.track.known_drops:
+            return Card("Local capture drops", "PiNT missed packets locally. Reduce laptop load and repeat "
+                        "before judging clock loss.", "warn")
         if missed >= 5 and missed * 100 >= heard + missed:
             return Card("Clock messages are being lost",
-                        f"{missed:,} of the last {heard + missed:,} {self._clock_name(key)} messages were sent but "
-                        "never reached this port. Check the switch ports along the path for errors and congestion, "
+                        f"{missed:,} of the last {heard + missed:,} {self._clock_name(key)} messages were missing "
+                        "from this capture. Check the ports along the path for errors and congestion, "
                         "then IGMP snooping." + self._querier_note(now, elapsed, key[0]), "warn")
 
         if gaps and elapsed >= QUERY_WAIT:
@@ -983,23 +1029,13 @@ class TapState:
             key, quiet = min(replaced, key=lambda item: item[1])
             text += f" The {self._clock_name(key)} clock stopped {span(quiet)} ago."
         if self._delivery(now)[2].value == _UNMARKED:
-            text += (" The clock arrives without a priority mark, so check QoS on the switches unless a "
-                     "computer is leading.")
+            text += " The clock arrives unmarked, which is normal for some software clocks."
         silent = sum(row.values[3] == "Not heard" for row in rows)
         if silent:
             text += (f" {_plural(silent, 'device')} {'was' if silent == 1 else 'were'} not heard on the clock. "
                      f"Check {'its' if silent == 1 else 'their'} sync status in Dante Controller, because "
                      "unicast delay requests cannot be seen from here.")
         return text + " Check a port on another switch to rule out a split network."
-
-
-def marking(dscp):
-    """Name a DSCP value, which tells switches what to send first."""
-    if dscp in (0, 46):
-        return "EF (46)" if dscp else "None"
-    low, high = dscp >> 3, dscp & 7
-    return (f"CS{low} ({dscp})" if not high else
-            f"AF{low}{high // 2} ({dscp})" if high % 2 == 0 and low in (1, 2, 3, 4) else str(dscp))
 
 
 def _inside(address, network):
@@ -1028,6 +1064,9 @@ def report(view, adapter, when, streams=()):
         f"{row.values[7]} messages missed" if row.values[7] else "",
         f"priority mark {row.values[8]}" if row.values[8] else "")))
         for row in view.clock_rows] or [f"  {view.leader.value}"]
+    if view.priorities:
+        lines += ["", "PTP Sync DSCP, seconds from listening", *tap_qos.lines(view.priorities, limit=8, runs=6),
+                  tap_qos.LIMIT]
     if view.delivery.level != "dim":
         lines.append(f"  Clock delivery: {view.delivery.value}. {view.delivery.note}")
     lines += ["", f"Dante devices: {len(view.device_rows)}"]

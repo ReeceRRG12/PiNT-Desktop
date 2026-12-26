@@ -11,7 +11,8 @@ from typing import NamedTuple
 
 from network.tap_packets import PTP_GROUPS, SAP_GROUPS, stream
 from network.tap_sdp import is_multicast
-from network.tap_state import Card, Row, marking, span
+from network import tap_qos
+from network.tap_state import Card, Row, span
 
 LOCAL = IPv4Network("224.0.0.0/24")
 _SOURCE_SPECIFIC = IPv4Network("232.0.0.0/8")
@@ -36,6 +37,7 @@ class Finding:
     facts: tuple[tuple[str, str, str], ...] = ()  # A name, its value and a few more words.
     share: float | None = None  # From 0 to 1 while it runs.
     flows: tuple[Flow, ...] | None = None
+    priorities: tuple[tap_qos.Priority, ...] = ()
 
 
 def refuse(address):
@@ -75,6 +77,7 @@ class Flows:
 
     def __init__(self):
         self._octets, self._ports = {}, {}
+        self.partial = False
 
     def add(self, frame, size, _when=None):
         found = stream(frame)
@@ -82,12 +85,17 @@ class Flows:
             return
         key = found[0]
         if not key[3]:  # A later fragment does not repeat its port.
-            key = self._ports.get(key[:3], key)
+            key = self._ports.get(key[:3])
+            if not key:
+                self.partial = True
+                return
         if key in self._octets:
             self._octets[key] += size
         elif len(self._octets) < 4096:
             self._octets[key] = size
             self._ports[key[:3]] = key
+        else:
+            self.partial = True
 
     def found(self, seconds):
         """The streams, busiest first, without the housekeeping that every network carries."""
@@ -152,13 +160,18 @@ class _Sender:
     _LATE = 100
     _WINDOW = (1 << _LATE) - 1
 
-    def __init__(self, when, dscp):
+    def __init__(self, when):
         self.is_mpeg = False
         self._missing = 0
         self.packets = self.octets = self.numbered = 0
         self.lost = self.late = self.repeats = self.jumps = self.breaks = 0
-        self.longest, self.last, self.dscp = 0.0, when, dscp
+        self.longest, self.last, self.marks = 0.0, when, tap_qos.Marks()
         self._session, self._highest, self._counters = None, 0, {}
+
+    @property
+    def readable(self):
+        return (not self.is_mpeg and self.numbered > 0.9 * self.packets and self.repeats < 0.9 * self.numbered
+                and self.jumps * 50 < self.packets)
 
     def rtp(self, frame, at):
         """Follow the packet numbers, as RFC 3550 describes."""
@@ -211,44 +224,83 @@ class Meter:
 
     def __init__(self, port=None, vlan=None):
         # A blank field accepts any VLAN. Zero selects untagged frames, including priority tags.
-        self._port, self._vlan = port, vlan
+        self.port, self._vlan = port, vlan
         self.senders, self._latest = {}, {}
         self.vlans = set()
+        self.origin = self.track = self.group = None
+        self.truncated = False
 
     def add(self, frame, size, when):
         """Return true only for a packet of the requested stream."""
         found = stream(frame)
         if found is None:
             return
-        (vlan, source, _, port), dscp, at = found
+        (vlan, source, group, port), dscp, at = found
+        if self.group is not None and group != self.group:
+            return
         if self._vlan is not None and (vlan or 0) != self._vlan:
             return
         if not port:
-            sender = self._latest.get((vlan, source))
+            sender = self._latest.get((vlan, source, group))
             if sender:
                 sender.octets += size
             return
-        if self._port and port != self._port:
-            self._latest.pop((vlan, source), None)
+        if self.port and port != self.port:
+            self._latest.pop((vlan, source, group), None)
             return
         self.vlans.add(vlan)
-        sender = self.senders.get((vlan, source, port))
+        sender = self.senders.get((vlan, source, group, port))
         if sender is None:
             if len(self.senders) >= 64:
+                if not self.truncated and self.track:
+                    self.track.add(when, "limited", "More than 64 stream sources. Further sources omitted.")
+                self.truncated = True
                 return
-            sender = self.senders[vlan, source, port] = _Sender(when, dscp)
+            sender = self.senders[vlan, source, group, port] = _Sender(when)
+            sender.name = f"{IPv4Address(source)} to {IPv4Address(group)}:{port} " + (
+                f"on VLAN {vlan}" if vlan else "untagged")
+            if self.track:
+                self.track.add(when, "first", f"First packet from {sender.name}, DSCP {dscp}")
+                if len(self.vlans) == 2 and self._vlan is None:
+                    self.track.add(when, "limited", "Multiple VLANs. Choose a VLAN before judging loss.")
             octets = (frame[at - 4] << 8 | frame[at - 3]) - 8
             sender.is_mpeg = octets > 0 and octets % 188 == 0 and frame[at:at + 1] == b"\x47"
-        self._latest[vlan, source] = sender
+        self._latest[vlan, source, group] = sender
+        if self.origin is None:
+            self.origin = when
+        old = sender.marks.current
+        sender.marks.add(dscp, when - self.origin)
+        if self.track and old is not None and old != dscp:
+            self.track.add(when, "dscp", f"{sender.name}, DSCP {old} to {dscp}")
         gap = when - sender.last
+        if self.track and gap >= 0.25:
+            self.track.add(when, "gap", f"{brief(gap)} between packets from {sender.name}")
         if gap > sender.longest:
             sender.longest = gap
         sender.last, sender.packets, sender.octets = when, sender.packets + 1, sender.octets + size
         if sender.is_mpeg:
+            before = sender.breaks
             sender.mpeg(frame, at)
+            if self.track and sender.breaks > before:
+                self.track.add(when, "mpeg", f"MPEG numbering break from {sender.name}", sender.breaks - before)
         else:
+            before, jumps = sender.lost, sender.jumps
             sender.rtp(frame, at)
+            if self.track:
+                if sender.lost > before:
+                    lost = sender.lost - before
+                    self.track.add(when, "loss", f"{lost:,} missing RTP numbers from {sender.name}", lost)
+                elif sender.lost < before:
+                    self.track.add(when, "repair", f"Late RTP packet from {sender.name} filled a gap", 1)
+                elif sender.jumps > jumps:
+                    self.track.add(when, "restart", f"Sequence jump from {sender.name}. Loss uncertain.")
+        if self.track:
+            self.track.observed(when, sender.is_mpeg or sender.numbered > 0.9 * sender.packets)
         return True
+
+    def priorities(self):
+        return tuple(sender.marks.result(vlan, str(IPv4Address(source)), group=str(IPv4Address(group)), port=port)
+                     for (vlan, source, group, port), sender in self.senders.items())
 
     @property
     def main(self):
@@ -264,22 +316,26 @@ def judge(meter, group, seconds, *, missed=0, errors=0, already=False, delay=Non
     if len(meter.vlans) > 1:
         return Finding(Card("Choose a VLAN", f"{group} arrived on more than one VLAN. Select the stream "
                             "in the list or enter its VLAN, then check it again.", "warn"))
-    (vlan, _, port), main = meter.main
+    (vlan, _, target, port), main = meter.main
     total, longest = main.numbered + main.lost - main.repeats, max(main.longest, quiet)
-    numbered = (not main.is_mpeg and main.numbered > 0.9 * main.packets and main.repeats < 0.9 * main.numbered
-                and main.jumps * 50 < main.packets)
+    numbered = main.readable
     lost = main.breaks if main.is_mpeg else main.lost if numbered else None
-    rivals = sorted({str(IPv4Address(other)) for _, other, place in meter.senders if place == port})
+    rivals = sorted({str(IPv4Address(other)) for _, other, dest, place in meter.senders
+                     if dest == target and place == port})
     facts = (
         ("Rate", speed(main.octets * 8 / seconds), f"{main.packets / seconds:,.0f} packets/s"),
-        ("Lost", "Unknown", "") if lost is None or missed else
+        ("Lost", "Unknown", "") if lost is None or missed or main.jumps else
         ("Lost", f"{lost:,}" if lost else "None", "numbering breaks" if main.is_mpeg else f"of {total:,} packets"),
-        ("Longest gap", brief(longest), "between packets"), ("Priority mark", marking(main.dscp), "DSCP"),
-        ("First packet", "Already here", "before PiNT asked") if already else
+        ("Longest gap", brief(longest), "between packets"),
+        ("Priority mark", "By sender", "See Priority") if len(rivals) > 1 else
+        ("Priority mark", main.marks.summary, "See Priority" if main.marks.changes else "DSCP"),
+        ("First packet", "Already here", "without a join") if already else
         ("First packet", "Unknown" if delay is None else brief(delay), "after asking"),
         ("Sent by", ", ".join(rivals[:3]), f"to port {port}" + (f" on VLAN {vlan}" if vlan else "")))
-    before = (" It was arriving before PiNT asked. Either a program on this computer uses it, or the switch "
+    before = (" It was already arriving here. Either a program on this computer uses it, or the switch "
               "sends it to every port." if already else "")
+    if missed is None:
+        before += " This computer does not say whether it dropped any itself."
     blame = (f" This adapter also reported {errors:,} receive errors, so try another cable first." if errors else "")
 
     if len(rivals) > 1:
@@ -288,7 +344,7 @@ def judge(meter, group, seconds, *, missed=0, errors=0, already=False, delay=Non
                     f"up, so give each stream its own address.{before}", "bad")
     elif missed:
         card = Card("PiNT could not keep up",
-                    f"This computer dropped {missed:,} packets itself, so loss on the network cannot be judged. "
+                    f"This computer dropped at least {missed:,} packets itself, so loss on the network cannot be judged. "
                     "Close other programs and try again." + before, "warn")
     elif numbered and main.repeats + main.late > main.numbered / 5:
         card = Card("Packets arrive more than once",
@@ -302,10 +358,9 @@ def judge(meter, group, seconds, *, missed=0, errors=0, already=False, delay=Non
                                                 f"judged. Try again.{before}", "warn")
     elif lost:
         what = (f"MPEG-TS numbering broke {lost} times in {seconds:.0f} s." if main.is_mpeg else
-                f"{lost:,} of {total:,} packets ({_share(lost, total)}) never arrived.")
-        doubt = " This computer does not say whether it dropped any itself." if missed is None else ""
+                f"{lost:,} of {total:,} packets ({_share(lost, total)}) missing from the capture.")
         card = Card("Losing packets", f"{what} Check the ports along the path for errors, congestion and speed "
-                                      f"changes.{blame}{doubt}{before}", "bad")
+                                      f"changes.{blame}{before}", "bad")
     elif longest >= 0.25:
         card = Card("Arriving in bursts", f"The longest gap between packets was {brief(longest)}, which is more "
                                           f"than most receivers can hide.{before}", "warn")
@@ -313,8 +368,8 @@ def judge(meter, group, seconds, *, missed=0, errors=0, already=False, delay=Non
         card = Card("Arriving", "This stream does not number its packets in a way PiNT can read, so loss cannot be "
                                 f"counted.{before}")
     else:
-        card = Card("Arriving cleanly", f"No packets were lost in {seconds:.0f} s.{before}", "good")
-    return Finding(card, facts)
+        card = Card("Arriving cleanly", f"No sequence gaps detected in {seconds:.0f} s.{before}", "good")
+    return Finding(card, facts, priorities=meter.priorities())
 
 
 def _line(row):
@@ -333,5 +388,8 @@ def report(rows, finding):
     lines += map(_line, rows[:100])
     if finding:
         lines += ["", f"Last stream check: {finding.card.value}", f"  {finding.card.note}"]
+        if finding.priorities:
+            lines += ["Media DSCP, seconds from first measured packet",
+                      *tap_qos.lines(finding.priorities, limit=8, runs=6), tap_qos.LIMIT]
         lines += [f"  {name}: {value} {more}".rstrip() for name, value, more in finding.facts]
     return lines

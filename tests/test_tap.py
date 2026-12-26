@@ -808,7 +808,7 @@ class DeliveryTests(unittest.TestCase):
             with self.subTest(value):
                 self.assertEqual(self.card(view), (value, level))
                 self.assertEqual(view.clock_rows[0].level, "good" if level == "good" else "warn")
-        self.assertEqual(view.delivery.note, "29 of 1,160 PTPv1 messages were sent but never arrived")
+        self.assertEqual(view.delivery.note, "29 of 1,160 PTPv1 messages missing from the capture")
         self.assertEqual(self.hear(290, self.beats(0, 290, skip=lambda n: n == 100)).delivery.note,
                          "1 of 1,160 messages missed, 4 a second")
 
@@ -841,10 +841,10 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(self.card(view), ("Uneven", "warn"))
         self.assertIn("None of 400 messages missed, but one came 1.9 s after the last. Usually 4 a second", view.delivery.note)
 
-    def test_an_unmarked_dante_clock_is_a_prompt_to_check_not_a_fault(self):
+    def test_an_unmarked_dante_clock_is_informational(self):
         view = self.hear(100, self.beats(0, 100, tos=0))
-        self.assertEqual(self.card(view), ("Steady, no priority", "warn"))
-        self.assertIn("check QoS unless a computer is leading", view.delivery.note)
+        self.assertEqual(self.card(view), ("Steady, no priority", "good"))
+        self.assertIn("Software clocks", view.delivery.note)
         self.assertEqual(view.clock_rows[0].values[-1], "None")
         # The rule is Dante's, so it says nothing about PTPv2.
         aes67 = self.beats(0, 100, build=lambda n: announce(BOX, A2, kind=0, number=n)), [
@@ -961,7 +961,7 @@ class StreamTests(unittest.TestCase):
 
     def test_a_stream_that_arrives_in_full(self):
         value, level, note, facts = self.judge(self.steady, delay=0.041)
-        self.assertEqual((value, level, note), ("Arriving cleanly", "good", "No packets were lost in 10 s."))
+        self.assertEqual((value, level, note), ("Arriving cleanly", "good", "No sequence gaps detected in 10 s."))
         self.assertEqual(facts, {"Rate": ("1.37 Mbps", "500 packets/s"), "Lost": ("None", "of 5,000 packets"),
                                  "Longest gap": ("2.0 ms", "between packets"), "Priority mark": ("EF (46)", "DSCP"),
                                  "First packet": ("41 ms", "after asking"), "Sent by": ("10.20.0.21", "to port 5004")})
@@ -972,7 +972,7 @@ class StreamTests(unittest.TestCase):
     def test_lost_packets_are_counted_from_their_numbers(self):
         value, level, note, facts = self.judge([item for n, item in enumerate(self.steady) if n % 500 != 9])
         self.assertEqual((value, level, facts["Lost"]), ("Losing packets", "bad", ("10", "of 5,000 packets")))
-        self.assertTrue(note.startswith("10 of 5,000 packets (0.2%) never arrived. Check the ports along the path"), note)
+        self.assertTrue(note.startswith("10 of 5,000 packets (0.2%) missing from the capture. Check the ports along the path"), note)
         self.assertNotIn("cable", note)
         self.assertIn("reported 12 receive errors, so try another cable first",
                       self.judge(self.steady[:9] + self.steady[10:], errors=12)[2])
@@ -988,7 +988,7 @@ class StreamTests(unittest.TestCase):
         steady = self.steady
         swapped = [*steady[:50], (steady[50][0], steady[52][1]), steady[51], (steady[52][0], steady[50][1]), *steady[53:]]
         jumped = steady[:2000] + [(when, rtp(n + 9000)) for n, (when, _) in enumerate(steady[2001:])]
-        cases = (("out of order", swapped, "Arriving cleanly", "None"), ("a restart", jumped, "The source started again", "None"),
+        cases = (("out of order", swapped, "Arriving cleanly", "None"), ("a restart", jumped, "The source started again", "Unknown"),
                  ("two copies", steady + steady, "Packets arrive more than once", "None"),
                  ("a second session from one sender", steady + [(n / 100, rtp(n * 7, session=b"else")) for n in range(300)],
                   "Arriving cleanly", "None"))

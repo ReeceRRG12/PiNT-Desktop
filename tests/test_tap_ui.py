@@ -30,6 +30,18 @@ class Widget:
     def pack(self, **_):
         self.packed = True
 
+    def tag_config(self, name, **kw):
+        pass
+
+    def tag_add(self, name, start, end):
+        pass
+
+    def yview(self):
+        return (0, 1)
+
+    def yview_moveto(self, position):
+        pass
+
     def pack_forget(self):
         self.packed = False
 
@@ -71,7 +83,7 @@ COLUMNS = ["stream", "address", "sender", "format", "rate", "clock", "heard", "v
 
 def build(tab, parent):
     for name in ("_start_btn", "_stop_btn", "_copy_btn", "_nudge_btn", "_check_btn", "_scan_btn", "_status",
-                 "_changes", "_address", "_port", "_vlan", "_facts", "_beat_note"):
+                 "_changes", "_address", "_port", "_vlan", "_facts", "_beat_note", "_watch_btn", "_timeline", "_media_marks", "_sync_marks"):
         setattr(tab, name, Widget())
     tab._edge = Widget(fg_color=theme.DIVIDER)
     card = lambda: (Widget(), Widget(), Widget())

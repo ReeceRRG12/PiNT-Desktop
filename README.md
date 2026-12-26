@@ -1,7 +1,7 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-2.0.2-blue)
+![Source version](https://img.shields.io/badge/source-2.0.3-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
@@ -20,7 +20,7 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **Quick Launch buttons:** once a management IP is found, SSH via macOS Terminal or Windows PuTTY/OpenSSH, optional Telnet clients, and HTTP/HTTPS in your browser
 - **Port Monitor tab:** displays negotiated link speed and duplex; tracks dropped and errored packets since monitoring started for basic cable-test feedback, with a history of each reading and a count of lost links
 - **[PiNT Flow](docs/flow/README.md)** finds advertised Flow servers on the selected adapter and measures LAN upload and download speeds. Choose a limited test for diagnostics or use the separate iPerf3 client and five-minute server.
-- **[PiNT Tap](docs/tap/README.md)** listens at one switch port on a Dante or AES67 network. It shows the IGMP querier, PTP clock leaders and Dante devices, and flags likely multicast faults. It also counts lost clock messages, lists the streams it finds and measures whether one arrives cleanly.
+- **[PiNT Tap](docs/tap/README.md)** listens at one switch port on a Dante or AES67 network. It shows the IGMP querier, PTP clock leaders and Dante devices, and flags likely multicast faults. It can watch a stream passively, show what changed around a dropout and compare a soundcheck or another port.
 - **mDNS / Bonjour browser:** discovers devices broadcasting on the local network
 - **Main or all services:** a short mDNS list for quick reference, or every service for Bonjour gateway config
 - **mDNS address resolution:** prefers advertised SRV-target A/AAAA records, using the packet source as a fallback; proxy responses retain the service device address
@@ -110,6 +110,13 @@ The Windows executable is unsigned. Mac builds are ad-hoc signed,
 warnings or launch restrictions may apply. CI builds Windows x64, Apple Silicon
 and Intel packages and runs offline tests. Physical network capture acceptance
 testing and Apple distribution signing/notarisation remain outstanding.
+
+## What's new in 2.0.3
+
+- Follow media and clock DSCP markings separately in PiNT Tap.
+- Watch one stream already reaching this port for two minutes. Mark a dropout to see the ten seconds either side.
+- Compare labelled local snapshots and export redacted evidence. See the [Tap field guide](docs/tap/README.md)
+  and [release notes](docs/release-notes-2.0.3.md).
 
 ## What's new in 2.0.2
 
@@ -349,6 +356,9 @@ PiNT-Desktop/
 │   ├── tap_sdp.py            # Descriptions of announced streams
 │   ├── tap_streams.py        # Stream counts, lost packets and results
 │   ├── tap_checks.py         # Timed checks of one stream or the whole port
+│   ├── tap_qos.py            # DSCP counts and intervals
+│   ├── tap_incidents.py      # Marked events and observation windows
+│   ├── tap_snapshots.py      # Local comparison and redacted reports
 │   ├── adapters.py           # Current adapters, and sockets on the chosen one
 │   ├── arp_scanner.py        # ARP subnet sweep
 │   ├── port_scanner.py       # TCP connect port scanner
@@ -373,7 +383,8 @@ PiNT-Desktop/
     ├── ip_tab.py             # IP Info & DHCP tab
     ├── monitor_tab.py        # Port Monitor tab (link speed, packet drops)
     ├── flow_tab.py           # PiNT Flow client, temporary server and results
-    ├── tap_tab.py            # PiNT Tap overview, streams, clocks and querier
+    ├── tap_tab.py            # PiNT Tap results, stream controls, priority and incidents
+    ├── tap_compare.py        # Local Tap observations and comparison controls
     ├── arp_tab.py            # ARP Scanner tab
     ├── portscan_tab.py       # Port Scanner tab
     ├── snmp_tab.py           # SNMP Query tab
@@ -405,6 +416,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v2.0.3](docs/release-notes-2.0.3.md)** | PiNT Tap priority history, passive watch, dropout evidence and local port comparisons |
 | **[v2.0.2](docs/release-notes-2.0.2.md)** | Update both OpenSSL libraries, clear the Intel Mac warning and check TLS in every package |
 | **[v2.0.1](docs/release-notes-2.0.1.md)** | Safer multicast joins, VLAN selection, stream interruption and packet loss fixes, separate Flow and Tap measurements, and scrollbar fixes |
 | **[v2.0.0](docs/release-notes-2.0.0.md)** | New design for every page, with modern animations; PiNT Tap lists and checks streams and counts lost clock messages; link history in Monitor; safe with hardware addresses that macOS 27 hides; 93 new tests |
@@ -465,6 +477,7 @@ PiNT-Desktop/
 - [x] **v2.0.0** redesigns every page with modern animations, and adds stream checks and clock delivery to PiNT Tap
 - [x] **v2.0.1** fixes multicast group handling, stream and clock measurements, overlapping speed tests and scrollbar dragging
 - [x] **v2.0.2** updates OpenSSL and checks the packaged TLS libraries on Windows and both Macs
+- [x] **v2.0.3** adds priority history, a passive watch, dropout evidence and soundcheck comparisons to PiNT Tap
 - [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation
 
 ---

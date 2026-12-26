@@ -1,14 +1,15 @@
 # PiNT Tap
 
-Field guide for **PiNT Desktop 2.0.1**. Open **PiNT Tap** under **Speed & AV** in the sidebar.
+Field guide for **PiNT Desktop 2.0.3**. Open **PiNT Tap** under **Speed & AV** in the sidebar.
 
-PiNT Tap listens at one switch port on a Dante or AES67 network and answers five questions.
+PiNT Tap listens at one switch port on a Dante or AES67 network and helps an engineer answer these questions.
 
 - Is there one IGMP querier?
 - Is there one PTP clock leader, and do its messages arrive?
 - Which Dante devices are here, and are they on the clock?
 - Which streams are announced, and which ones reach this port?
-- Does a stream arrive without losing packets?
+- Does a stream arrive without gaps in its packet numbers?
+- When the audio dropped out, what else changed? Was that different at soundcheck or at another port?
 
 ![PiNT Tap showing two clock leaders and no querier](overview.png)
 
@@ -23,6 +24,34 @@ The devices and addresses in all these pictures are fictional.
 
 Listening carries on while you use other pages, and a dot marks PiNT Tap in the sidebar. It ends when you choose **Stop**, change adapter, lose the link or close PiNT.
 
+## Investigate a dropout
+
+1. During soundcheck, choose **Start listening** for IGMP queries, clock leaders, Sync messages and announcements. This sends the normal control traffic listed below. Allow at least 130 seconds. If the port must stay passive, leave this off and use the stream controls alone.
+2. On **Streams**, use **List streams** to see what already arrives. Select a row or enter the group, UDP port and VLAN. Choose **Watch 2 min** to listen without joining. A one-second probe must hear the stream first. A blank port follows the busiest port from that probe. Watch stops if several VLANs match, the link or address changes, or the group exceeds 25,000 captured frames in a one-second counting interval.
+3. When you hear the fault, choose **Mark dropout** on any Tap page. **Incidents** opens immediately. Keep observing for another ten seconds if possible. Marking never starts a capture, sends a join, extends a check or delays a leave. **Stop watch** ends just the watch. **Stop both** ends listening and the current stream operation together.
+4. Read times relative to the button press. The listener and stream check share a monotonic clock on this laptop. Clock and packet timestamps can be approximate when the adapter supplies no usable time. A mark includes the ten seconds before and after, with actual coverage for each operation. Warm-up, waiting for a join, a stopped check and a port scan provide no per-stream loss measurement. Recording can continue while you read other Tap pages.
+5. Check local drops first. Driver counters are sampled separately for each capture socket. A drop is shown when detected and can have happened anywhere in the preceding polling interval. Unknown or reset counters leave local loss uncertain. Gaps are recorded when detected. A late packet can repair a missing number. Silence can also mean a paused sender. A nearby query, leader change or priority change alone cannot establish cause.
+6. **Copy for IT** includes the latest mark, supporting events, coverage, uncertainty, a practical next check and the existing Tap report. It can include identifiers. For a shareable text file, use **Compare → Export redacted**.
+
+Tap keeps up to five marks for the selected adapter, 16 recent operations, 512 events per operation and a separate history of up to 128 capture counter problems. Each incident shows up to 256 events. Rapid changes are summarised and omissions are flagged. The ticket shows up to ten events near the latest mark. Changing adapter clears this evidence.
+
+### Read the priority history
+
+**Priority** separates media from PTPv1 and PTPv2 Sync. Each media source has its own VLAN, multicast group and UDP port. Sync is grouped by VLAN, source address, sending clock identity, PTP version and domain. Announce and Delay Request packets do not count as Sync. An access port with tags stripped appears untagged.
+
+For example, 10,000 packets can include 8,000 at EF (46) and 2,000 unmarked, with two changes. The middle interval from +3.000 to +5.000 seconds remains visible when EF returns. A steady unmarked software source has zero changes.
+
+Media time starts at the first measured packet after the probe and settling period. Sync time starts when listening starts. Each interval ends at the first different mark, or the last observed packet for the final interval. During silence the exact time of a change is unknown. Counts include received duplicates. Later IP fragments without a UDP header contribute bytes only. The latest 32 intervals are kept per source alongside totals. The page shows up to 64 sources per section with changing ones first. One port cannot identify a switch that rewrote DSCP or show how packets were queued.
+
+### Compare soundcheck with the show or another port
+
+- Finish the stream operation first. Under **Compare**, enter an observation label and location or port. **Save current** writes a local Desktop JSON snapshot. The first saved observation becomes A. A further save becomes B. **Use current as B** compares without writing a file. **Open A** and **Open B** read snapshots from this or another Desktop installation without starting a capture.
+- Before moving, save the baseline and stop Tap. Choose **New port** to clear the current evidence and marks. A and B stay available. The same laptop and adapter can be plugged into different ports without PiNT knowing. Always use a new location and fresh measurements.
+- Compare like measurements. The listener supplies active general queriers, active leaders, announcements, Sync DSCP and up to five minutes of Sync gap rates. The latest completed list supplies up to 200 arriving streams. A targeted measurement supplies the resolved group, port, VLAN, senders, DSCP intervals and readable RTP gap rates. MPEG numbering breaks do not give an RTP loss percentage.
+- Read each start time in UTC, duration, capture coverage and local drop count. Different times and unverified laptop clocks limit what a difference proves. Short observations can miss a querier. A missing source may simply be outside the coverage. Incomplete measurements and known local drops prevent loss-rate comparisons. With unknown counters only sequence gaps can be compared.
+- Tagged rows match on their observed VLAN. Untagged rows are excluded until you choose **Match untagged** for the selected pair. This compares two access ports without assigning a VLAN. Changing either observation resets the choice.
+- JSON is limited to 4 MiB. It includes identifiers, times and measurements, without raw packets, audio, device replies or a replayable capture. Marks are kept in memory separately. **Export redacted** writes a text summary of the current observations and latest incident, using relative times and measurements. It omits the label, location, wall time, adapter, addresses, VLANs, names, domains and clock identities. If a watch is still running, only the marked incident can be shared. The redacted file cannot be imported for comparison.
+
 ## What the results mean
 
 | Result | What PiNT saw | What to check |
@@ -36,7 +65,7 @@ Listening carries on while you use other pages, and a dot marks PiNT Tap in the 
 | More than one querier | Two addresses both kept sending queries | The lowest address should win and the others should go quiet |
 | Clock traffic has stopped | The leader went quiet and nothing replaced it. After five minutes PiNT lets this go if another clock on the VLAN carries on, but PTPv2 never stands in for PTPv1 | Whether the leader is still on the network, and the querier if the result names it |
 | The clock leader keeps changing | Leaders started four or more times within five minutes. Those already active when PiNT started count once | IGMP snooping, then the links between switches |
-| Clock messages are being lost | In the last five minutes, at least five clock messages and at least 1 in 100 were sent but never reached this port | The switch ports along the path for errors and congestion, then IGMP snooping |
+| Clock messages are being lost | In the last five minutes, at least five clock messages and at least 1 in 100 were missing from the capture | The switch ports along the path for errors and congestion, then IGMP snooping |
 | No querier, clock or Dante devices heard | None of them in 2 min 10 s | Whether this port is on the AV VLAN |
 | Dante clock not confirmed | One querier and one steady leader, but Dante devices also answered where no PTPv1 clock was heard. They may be on another VLAN, or in another subnet from this computer | An access port on the same VLAN as the devices, with an address in the same subnet. It can be normal with Dante Domain Manager, or if a gateway relays the names |
 | No fault found at this port | One querier and one steady leader. PiNT waits 30 seconds before saying this | A port on another switch, to rule out a split network |
@@ -47,7 +76,7 @@ Listening carries on while you use other pages, and a dot marks PiNT Tap in the 
 
 ## Clock delivery
 
-Clock leaders number their Sync messages, so a gap in the numbers is a message that was sent and lost. PiNT counts these for each leader it hears. A late Sync can fill its own gap once. A duplicate cannot erase a different missing message.
+Clock leaders number their Sync messages. A gap in both time and numbering suggests a missed message. PiNT counts these for each leader it hears. A late Sync can fill its own gap once. A duplicate cannot erase a different missing message.
 
 ![Clock messages over time, with some missing](clocks.png)
 
@@ -56,7 +85,7 @@ Clock leaders number their Sync messages, so a gap in the numbers is a message t
 | Steady | At most 1 message in 1,000 was missed, and none came much later than usual |
 | A number missed | More than 1 in 1,000 never arrived. The card turns red above 1 in 100 |
 | Uneven | Few or none were missed, but one came much later than usual. The leader may have paused |
-| Steady, no priority | The messages arrive without a priority mark (DSCP). Dante hardware marks them CS7 and Dante software does not mark them, so check QoS unless a computer is leading |
+| Steady, no priority | The messages arrive without a priority mark (DSCP). Some software clocks send unmarked Sync messages. A steady unmarked clock is informational |
 
 The card covers the last five minutes. The bars on **Clocks** go back up to ten minutes, with one bar for every two seconds. Green means that every message arrived, amber that some were missed, and red that none arrived. PiNT works out the usual gap between messages from what it hears.
 
@@ -66,18 +95,18 @@ The card covers the last five minutes. The bars on **Clocks** go back up to ten 
 
 **Announced streams** appear while PiNT listens. Many AES67 devices and some video encoders announce their streams with SAP. The list shows each one's address, sender and format, and whether it follows a PTPv2 leader heard on the same VLAN. Some devices never announce their streams, so the list may not be complete.
 
-**List arriving streams** counts for five seconds what already reaches this port, without asking for anything. With IGMP snooping working, a port should carry only the streams that something on it has asked for. If more than 10 Mbps arrives, the result turns amber.
+**List streams** counts for five seconds what already reaches this port, without asking for anything. With IGMP snooping working, a port should carry only the streams that something on it has asked for. If more than 10 Mbps arrives, the result turns amber.
 
 **Check stream** measures one stream for ten seconds. Select a row to fill in the address, UDP port and VLAN, or enter them yourself. The picture above shows 2.0.0, before the VLAN field was added.
 
 - Leave **Port** blank to follow the busiest port in the initial sample. Traffic on another port cannot hide an interruption at the beginning or end of the check.
 - Leave **VLAN** blank to listen across VLANs. If more than one matches, PiNT asks you to choose. Enter **Untagged** or **0** for untagged traffic, or **1** to **4094** for a particular tag. Tagged checks only listen. They cannot ask a switch to forward traffic on that VLAN.
 - PiNT listens for one second, then waits up to five more seconds if necessary. It sends no join or leave if it sees traffic for the group during that first second, even on another port.
-- Finish or stop a PiNT Flow speed test or iPerf3 session before checking or listing streams. The same rule applies if Tap starts first. **Start listening** remains available.
+- Finish or stop a PiNT Flow speed test or iPerf3 session before checking, watching or listing streams. The same rule applies if Tap starts first. **Start listening** remains available.
 
 | Result | What PiNT saw | What to check |
 | --- | --- | --- |
-| Arriving cleanly | No packets lost in ten seconds | Nothing at this port |
+| Arriving cleanly | No sequence gaps detected during measurement | Nothing at this port |
 | Losing packets | Numbers missing from the stream | The ports along the path for errors, congestion and speed changes. If the adapter reports receive errors, try another cable first |
 | The stream was interrupted | Nothing arrived for a second or more | The source, then the links between switches |
 | Arriving in bursts | A gap of a quarter of a second or more, which most receivers cannot hide | The source, then how busy the links between switches are |
@@ -93,7 +122,7 @@ The card covers the last five minutes. The bars on **Clocks** go back up to ten 
 
 - **Shared ports.** A raw video stream can fill the link while it is being checked. Use a port that carries nothing live.
 - **Already here.** If the stream was arriving before PiNT asked, either a program on this computer uses it or the switch sends it to every port. PiNT then sends neither a join nor a leave.
-- **Priority mark.** Dante hardware marks its audio EF (46), and [Audinate](https://audinate.com/faq/how-does-dante-use-dscp-diffserv-priority-values-when-configuring-qos) lists the others. Dante software sends no marks, so **None** is a reason to check QoS, not proof of a fault.
+- **Priority mark.** Dante hardware marks its audio EF (46), and [Audinate](https://audinate.com/faq/how-does-dante-use-dscp-diffserv-priority-values-when-configuring-qos) lists the others. Software can send unmarked traffic. Use **Priority** to see changes over time.
 
 ## Multicast filtering
 
@@ -120,7 +149,7 @@ A querier cannot be asked directly. **Nudge querier**, on the **Querier** page, 
 - For a nudge only, joins and leaves for one random group in 239.253.0.0/16.
 - For a stream check only, an untagged join if the group was quiet and no tagged VLAN was requested. PiNT can retry once after a second. Stop cancels the retry. PiNT sends a leave only if the adapter accepted a join.
 
-**List arriving streams** sends nothing. PiNT does not contact devices one by one, change any settings or use Dante control messages.
+**List streams** and **Watch 2 min** send nothing. A running listener continues its own control traffic. PiNT does not contact devices one by one, change any settings or use Dante control messages.
 
 **Stopping is quiet by design.** PiNT never sends a leave for the PTP or announcement groups. On a switch with fast leave, a leave can cut the clock to other devices on the same port, such as a daisy-chained amplifier. The switch normally forgets the laptop within 4 min 20 s.
 
@@ -138,6 +167,8 @@ A querier cannot be asked directly. **Nudge querier**, on the **Querier** page, 
 
 ## Test status
 
+The 2.0.3 checks used offline Ethernet fixtures for steady and changing marks, mixed senders, clock transitions, sequence gaps, capture drops and incomplete evidence. Watch sent no frames on the simulated socket. Local snapshot round trips and redaction used fictional data. Verify the counts against a real Dante or AES67 source and receiver at two known ports, including a controlled marking change and active IGMP snooping, before relying on these results at a show.
+
 The 2.0.1 checks used simulated packets, clocks and adapters, including tagged traffic and multiple ports on one group. No switch or live AV traffic was involved.
 
 PiNT Tap has been tested offline with made-up packets. Version 1.9.0 also ran twice for three minutes on a live network with no AV equipment. It found the router's IGMP querier and correctly reported no clock and no Dante devices. In the second run, the multicast filtering check correctly picked out another computer's join. That network does not filter multicast, so the check has not been tried with IGMP snooping on.
@@ -151,4 +182,4 @@ PiNT Tap has been tested offline with made-up packets. Version 1.9.0 also ran tw
 5. Share a port with a Dante device on a switch with fast leave. Choose **Stop** and confirm that its audio continues.
 6. With a querier present, turn IGMP snooping on and off. **Multicast filtering** should hear joins only while it is off.
 7. Check a stream that plays well and compare the rate with its receiver. Then check it on a link with known errors and compare the lost packets.
-8. Turn IGMP snooping off for a moment and confirm that **List arriving streams** shows more.
+8. Turn IGMP snooping off for a moment and confirm that **List streams** shows more.
