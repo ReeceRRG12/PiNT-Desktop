@@ -135,11 +135,23 @@ def table(announced, flows):
     for flow in flows or ():
         arriving.setdefault((flow.vlan, flow.group, flow.port), []).append(flow)
     rates = {key: sum(flow.bits for flow in found) for key, found in arriving.items()}
+    # Match explicit source filters first, even if an unfiltered announcement sorts first.
+    matched = {}
+    for number, (item, vlan, *_) in enumerate(announced):
+        key = vlan, item.group, item.port
+        if item.source_filter and key in arriving:
+            here = [flow for flow in arriving[key] if item.source_filter.accepts(flow.source)]
+            matched[number] = here
+            remaining = [flow for flow in arriving[key] if not item.source_filter.accepts(flow.source)]
+            if remaining:
+                arriving[key] = remaining
+            else:
+                del arriving[key]
     for number, (item, vlan, ago, clock, level) in enumerate(announced):
-        here = arriving.pop((vlan, item.group, item.port), None)
+        here = matched.get(number) if item.source_filter else arriving.pop((vlan, item.group, item.port), None)
         rows.append(Row(f"a/{vlan}/{item.group}/{item.port}/{item.name}/{number}", (
             item.name, f"{item.group}:{item.port}", item.sender, item.format,
-            "" if flows is None else speed(rates[vlan, item.group, item.port]) if here else "No",
+            "" if flows is None else speed(sum(flow.bits for flow in here)) if here else "No",
             clock, f"{span(ago)} ago", str(vlan or "Untagged")), level))
     for (vlan, group, port), found in arriving.items():
         if rates[vlan, group, port] < rates.get((vlan, group, port - 1), 0) / 20:
@@ -147,7 +159,7 @@ def table(announced, flows):
         audio = port == 4321 and IPv4Address(group) in _DANTE_AUDIO
         rows.append(Row(f"s/{vlan}/{group}/{port}", (
             "Not announced", f"{group}:{port}", ", ".join(flow.source for flow in found[:3]),
-            "Dante audio" if audio else "Unknown", speed(rates[vlan, group, port]),
+            "Dante audio" if audio else "Unknown", speed(sum(flow.bits for flow in found)),
             "", "", str(vlan or "Untagged")), "warn" if len(found) > 1 else ""))
     return tuple(rows)
 

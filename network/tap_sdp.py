@@ -16,6 +16,14 @@ _NAMES = {"am824": "AES3", "h264": "H.264", "h265": "H.265", "jxsv": "JPEG XS", 
 _CLOCK = re.compile(r"ptp=IEEE1588-20\d\d:([0-9a-f]{2}(?:-[0-9a-f]{2}){7})", re.IGNORECASE)  # RFC 7273
 
 
+class SourceFilter(NamedTuple):
+    include: bool
+    sources: frozenset[str]
+
+    def accepts(self, source):
+        return (source in self.sources) == self.include
+
+
 class Stream(NamedTuple):
     name: str
     group: str
@@ -23,6 +31,7 @@ class Stream(NamedTuple):
     sender: str
     format: str
     clock: str  # The PTP leader it says it follows, as 16 hex digits.
+    source_filter: SourceFilter | None = None
 
 
 def is_multicast(address):
@@ -49,8 +58,26 @@ def _fields(lines):
             if kind in ("rtpmap", "fmtp"):  # There is one for each payload type.
                 payload, _, value = value.strip().partition(" ")
                 name = f"{name} {payload}"
-        found.setdefault(name, value.strip())
+        if name == "a=source-filter":
+            found.setdefault(name, []).append(value.split())
+        else:
+            found.setdefault(name, value.strip())
     return found
+
+
+def _source_filter(part, session, group):
+    for fields in part.get("a=source-filter", []) + session.get("a=source-filter", []):
+        if len(fields) < 5 or fields[1:3] != ["IN", "IP4"] or fields[3] not in (group, "*"):
+            continue
+        if fields[0] not in ("incl", "excl"):
+            continue
+        try:
+            addresses = [IPv4Address(value) for value in fields[4:]]
+        except ValueError:
+            continue
+        if all(not ip.is_multicast and not ip.is_unspecified for ip in addresses):
+            return SourceFilter(fields[0] == "incl", frozenset(fields[4:]))
+    return None
 
 
 def _format(kind, payload, part):
@@ -97,9 +124,14 @@ def describe(text):
         if len(media) > 1:
             name += f", {clean(part.get('a=mid', '') or words[0], 24)}"
         # Without a source filter, the session's own address is the best guide.
-        sender = (part.get("a=source-filter") or session.get("a=source-filter", "")).split() or origin
+        rule = _source_filter(part, session, group)
+        sender = origin[5]
+        if rule and rule.include:
+            sender = next(iter(rule.sources)) if len(rule.sources) == 1 else "Multiple sources"
+        elif rule and not rule.accepts(sender):
+            sender = "Unknown"
         clock = _CLOCK.search(part.get("a=ts-refclk") or session.get("a=ts-refclk", ""))
         streams.append(Stream(
-            name, group, port, clean(sender[-1], 45), _format(words[0], words[3], part),
-            clock[1].replace("-", "").lower() if clock else ""))
+            name, group, port, clean(sender, 45), _format(words[0], words[3], part),
+            clock[1].replace("-", "").lower() if clock else "", rule))
     return (clean(origin[0]), clean(origin[1]), clean(origin[5])), tuple(streams)

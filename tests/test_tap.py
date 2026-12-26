@@ -21,9 +21,9 @@ from network.flow_path import Snapshot
 from network.tap_packets import Follow, Join, Lead, Notice, Query, Reply, Sync, parse
 from network.tap_checks import PortScan, StreamCheck
 from network.tap_listener import Link, Listener, find_link
-from network.tap_sdp import describe
+from network.tap_sdp import SourceFilter, describe
 from network.tap_state import TapState
-from network.tap_streams import Flows, Meter, judge, refuse, report, speed, survey, table
+from network.tap_streams import Flow, Flows, Meter, judge, refuse, report, speed, survey, table
 
 MAC = "00005e005309"  # Reserved for documentation.
 HOST = "192.0.2.9"
@@ -881,7 +881,7 @@ class AnnouncementTests(unittest.TestCase):
         identity, (stream,) = describe(STAGE)
         self.assertEqual(identity, ("-", "1311738121", "10.20.0.21"))
         self.assertEqual(tuple(stream), ("Stage left", "239.69.1.20", 5004, "10.20.0.21",
-                                         "L24, 48 kHz, 8 ch, 1 ms", "001dc1fffe000021"))
+                                         "L24, 48 kHz, 8 ch, 1 ms", "001dc1fffe000021", None))
 
     def test_a_video_session_with_several_streams(self):
         _, streams = describe(b"""v=0\r\no=cam 5 6 IN IP4 10.20.0.70\r\ns=Camera 1\r\nt=0 0\r\n\
@@ -890,8 +890,9 @@ m=video 20000 RTP/AVP 96\r\nc=IN IP4 239.10.1.1/64\r\na=source-filter: incl IN I
 a=rtpmap:96 raw/90000\r\na=fmtp:96 sampling=YCbCr-4:2:2; width=1920; height=1080; exactframerate=30000/1001; depth=10; interlace\r\n\
 a=mid:primary\r\nm=audio 20002/1 RTP/AVP 10 96\r\nc=IN IP4 239.10.1.2/64\r\n""")
         self.assertEqual([tuple(stream) for stream in streams], [
-            ("Camera 1, primary", "239.10.1.1", 20000, "10.20.0.71", "Raw video, 1920×1080i, 29.97 fps", "001dc1fffe000022"),
-            ("Camera 1, audio", "239.10.1.2", 20002, "10.20.0.70", "L16, 44.1 kHz, 2 ch", "001dc1fffe000022")])
+            ("Camera 1, primary", "239.10.1.1", 20000, "10.20.0.71", "Raw video, 1920×1080i, 29.97 fps", "001dc1fffe000022",
+             SourceFilter(True, frozenset({"10.20.0.71"}))),
+            ("Camera 1, audio", "239.10.1.2", 20002, "10.20.0.70", "L16, 44.1 kHz, 2 ch", "001dc1fffe000022", None)])
 
     def test_what_is_missing_or_odd_is_left_out(self):
         swap = lambda old, new: describe(STAGE.replace(old, new))[1]
@@ -1071,6 +1072,30 @@ class StreamTests(unittest.TestCase):
         facts = {name: value for name, value, _ in self.scan(missed=None, link=0).facts}
         self.assertEqual((facts["Missed by PiNT"], facts["Share of the link"], facts["Multicast"]), ("Unknown", "Unknown", "None"))
         self.assertEqual(self.scan().card.value, "No streams arrive at this port")
+
+    def test_source_filters_match_before_replacing_addresses_with_names(self):
+        def rows(mode, group="239.69.1.20", sources=BOX):
+            rule = f"a=source-filter: {mode} IN IP4 {group} {sources}\n".encode()
+            announced = Scene().play(0, 60, (30, sap(STAGE + rule)), *NAMES).streams
+            flows = [Flow(None, source, "239.69.1.20", 5004, rate)
+                     for source, rate in ((BOX, 3e6), (DESK, 8e6))]
+            return [(row.values[2], row.values[4]) for row in table(announced, flows)]
+
+        self.assertEqual(rows("incl"), [("Stage-Box-1", "3 Mbps"), (DESK, "8 Mbps")])
+        self.assertEqual(rows("excl", sources=DESK), rows("incl"))
+        self.assertEqual(rows("excl"), [("Unknown", "8 Mbps"), (BOX, "3 Mbps")])
+        self.assertEqual(rows("incl", sources=f"{BOX} {DESK}"), [("Multiple sources", "11 Mbps")])
+        self.assertEqual(rows("incl", sources=AMP), [("Amp-Rack-A", "No"), (f"{BOX}, {DESK}", "11 Mbps")])
+        self.assertEqual(rows("incl", group="239.69.1.21", sources=DESK), [("Stage-Box-1", "11 Mbps")])
+
+    def test_two_filtered_announcements_at_one_port_have_independent_rates(self):
+        first = STAGE + b"a=source-filter: incl IN IP4 239.69.1.20 10.20.0.21\n"
+        second = first.replace(b"left", b"right").replace(b".21", b".22")
+        announced = Scene().play(0, 60, (30, sap(first)), (30, sap(second, source=DESK))).streams
+        flows = [Flow(None, source, "239.69.1.20", 5004, rate)
+                 for source, rate in ((BOX, 3e6), (DESK, 8e6))]
+        self.assertEqual([(row.values[0], row.values[4]) for row in table(announced, flows)],
+                         [("Stage left", "3 Mbps"), ("Stage right", "8 Mbps")])
 
     def test_the_table_joins_what_is_announced_with_what_arrives(self):
         announced = Scene().play(0, 60, (30, sap()), (30, sap(STAGE.replace(b"239.69.1.20", b"239.69.9.9").replace(b"left", b"right"),
