@@ -1,11 +1,15 @@
 import csv
 import os
+import re
 from datetime import datetime
 from openpyxl import Workbook
-from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import (
     PatternFill, Font, Alignment, Border, Side
 )
+
+
+# XML 1.0 allows tab, LF and CR, but not isolated surrogates or U+FFFE/U+FFFF.
+_INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
 # ── Colour palette (hex, no #) ────────────────────────────────────────────────
@@ -54,7 +58,7 @@ def _apply_data_row(ws, row_num, values, colours=None):
         # Captured device text may contain XML-invalid control characters.
         # Keep it literal even when it looks like an Excel formula or error.
         if isinstance(val, str):
-            val = ILLEGAL_CHARACTERS_RE.sub("", val)
+            val = _INVALID_XML.sub("", val)
         cell = ws.cell(row=row_num, column=col, value=val)
         if isinstance(val, str):
             cell.data_type = "s"

@@ -50,6 +50,18 @@ class ExportRoundTripTests(unittest.TestCase):
             finally:
                 workbook.close()
 
+    def test_damaged_device_text_cannot_break_the_workbook(self):
+        session = SessionManager()
+        session.add_port_scan({"name": "Café\ufffe台\uffff"})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "session.xlsx"
+            export_xlsx(session, path)
+            workbook = load_workbook(path)
+            try:
+                self.assertEqual(workbook["Port Scans"]["C2"].value, "Café台")
+            finally:
+                workbook.close()
+
     def test_arp_export_preserves_hostnames_as_text_and_ignores_missing_mac(self):
         results = [
             {"ip": "192.0.2.1", "mac": "00:11:22:33:44:55", "hostname": "=host\x00"},
