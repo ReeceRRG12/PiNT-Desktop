@@ -1,7 +1,7 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-2.0.5-blue)
+![Source version](https://img.shields.io/badge/source-2.0.6-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)

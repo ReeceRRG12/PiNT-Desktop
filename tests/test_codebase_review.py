@@ -123,6 +123,12 @@ class PortIdentityTests(unittest.TestCase):
             scanner.scan(done)
         return done.call_args.args[0]
 
+    def test_retired_lldp_port_does_not_end_the_scan(self):
+        port = ((1, b"\x04" + MAC), (2, b"\x05Gi1/0/9"))
+        for ttl, expected in ((0, "CDP"), (120, "LLDP")):
+            frame = lldp(*port, (3, ttl.to_bytes(2, "big")))
+            self.assertEqual(self.scan(frame, CDP_FRAME)["protocol"], expected)
+
     def test_udld_does_not_end_the_scan(self):
         udld = cisco(b"\x01\x11", b"\x21\x00\x00\x00", (1, b"FOC1234X0AB"), (2, b"Gi1/0/12"),
                      (3, b"\x00\x00\x00\x01\x00\x04PEER\x00\x03Gi1"))

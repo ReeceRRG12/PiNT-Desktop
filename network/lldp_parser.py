@@ -38,6 +38,9 @@ def parse_lldp(pkt):
             elif port_id_subtype == MAC_ADDRESS and len(value) == 7:
                 port_id = value[1:].hex(":").upper()
 
+        elif tlv_type == 3 and value == b"\x00\x00":
+            return None  # A zero lifetime withdraws this neighbour.
+
         elif tlv_type == 4:  # Port Description
             port_description = value.decode("utf-8", errors="ignore").strip()
 
