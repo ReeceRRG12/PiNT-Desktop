@@ -36,6 +36,7 @@ NUDGE_WAIT = 8
 CHANGE_WINDOW = 300    # How long a change of clock leader matters.
 BEAT = 2               # Seconds of Sync messages behind each bar of the clock history.
 _DEAF = 5              # How long to ignore missing Syncs after this computer drops a packet.
+_LATE_SYNC = 15        # How far behind the latest Sync a message can still fill a gap.
 _STEPS = 300           # Bars of clock history to keep, which is ten minutes.
 _LEADERS = 64          # Remembered in each clock domain.
 _ANYWHERE = "anywhere"  # Every VLAN. None already means untagged.
@@ -147,6 +148,7 @@ class _Beat:
     dscp: int
     last: float
     captured: float
+    missing: dict = field(default_factory=dict)  # Distance behind sequence -> bar that counted the loss.
     gaps: deque = field(default_factory=lambda: deque(maxlen=99))
     steps: deque = field(default_factory=lambda: deque(maxlen=_STEPS))  # [number, heard, missed, longest gap]
 
@@ -370,17 +372,22 @@ class TapState:
         if beat is None or now - beat.last > HOLD:
             beat = beats.touch(event.sender, lambda: _Beat(event.sequence, event.dscp, now, captured))
             beat.sequence, beat.dscp, beat.last, beat.captured = event.sequence, event.dscp, now, captured
+            beat.missing.clear()
             beat.note(number)
             return
         step = event.sequence - beat.sequence & 0xFFFF
         if step == 0:  # The same message twice.
             return
-        if step > 0xFFF0:  # A later one overtook it, so it was not missing after all.
-            beat.note(number)
-            gapped = next((item for item in reversed(beat.steps) if item[2]), None)
-            if gapped:
-                gapped[2] -= 1
+        if step > 0xFFFF - _LATE_SYNC:
+            # Only a message with the missing number can repair its original bar.
+            bar = beat.missing.pop(0x10000 - step, None)
+            if bar is not None:
+                bar[2] -= 1
+                beat.note(number)
             return
+        if beat.missing:
+            beat.missing = {behind + step: bar for behind, bar in beat.missing.items()
+                            if behind + step <= _LATE_SYNC}
         gap, usual = captured - beat.captured, beat.usual
         if abs(gap - (now - beat.last)) > 0.5:  # This computer's clock was corrected, or gave no time.
             gap = now - beat.last
@@ -396,6 +403,10 @@ class TapState:
         if not lost:
             beat.gaps.append(gap)
         beat.note(number, lost, gap)
+        if restarted:
+            beat.missing.clear()
+        for behind in range(1, min(lost, _LATE_SYNC) + 1):
+            beat.missing[behind] = beat.steps[-1]
 
     def _notice(self, event, now):
         identity, streams = describe(event.text)

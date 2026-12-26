@@ -145,7 +145,7 @@ class PiNTApp:
             _panel("flow"), self.root, self._state, self._flow_status,
             lambda: self._tap_tab.busy or any(
                 btn.cget("state") == "disabled" for btn in other_tools),
-            lambda: self._navigate("export"))
+            lambda: self._navigate("export"), tap_checking=lambda: self._tap_tab.checking)
         self._export_tab = ExportTab(_panel("export"), self.root, self._state)
         SettingsTab(_panel("settings"), self.root, self._state)
         self._build_about_panel(_panel("about"))

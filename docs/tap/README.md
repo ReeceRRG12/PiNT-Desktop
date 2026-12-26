@@ -1,6 +1,6 @@
 # PiNT Tap
 
-Field guide for **PiNT Desktop 2.0.0**. Open **PiNT Tap** under **Speed & AV** in the sidebar.
+Field guide for **PiNT Desktop 2.0.1**. Open **PiNT Tap** under **Speed & AV** in the sidebar.
 
 PiNT Tap listens at one switch port on a Dante or AES67 network and answers five questions.
 
@@ -47,7 +47,7 @@ Listening carries on while you use other pages, and a dot marks PiNT Tap in the 
 
 ## Clock delivery
 
-Clock leaders number their Sync messages, so a gap in the numbers is a message that was sent and lost. PiNT counts these for each leader it hears.
+Clock leaders number their Sync messages, so a gap in the numbers is a message that was sent and lost. PiNT counts these for each leader it hears. A late Sync can fill its own gap once. A duplicate cannot erase a different missing message.
 
 ![Clock messages over time, with some missing](clocks.png)
 
@@ -68,7 +68,12 @@ The card covers the last five minutes. The bars on **Clocks** go back up to ten 
 
 **List arriving streams** counts for five seconds what already reaches this port, without asking for anything. With IGMP snooping working, a port should carry only the streams that something on it has asked for. If more than 10 Mbps arrives, the result turns amber.
 
-**Check stream** measures one stream. Enter its address or select it in the list. PiNT listens for a second, asks for the stream if it is not already here, waits up to five seconds for it, measures it for ten, then leaves it again.
+**Check stream** measures one stream for ten seconds. Select a row to fill in the address, UDP port and VLAN, or enter them yourself. The picture above shows 2.0.0, before the VLAN field was added.
+
+- Leave **Port** blank to follow the busiest port in the initial sample. Traffic on another port cannot hide an interruption at the beginning or end of the check.
+- Leave **VLAN** blank to listen across VLANs. If more than one matches, PiNT asks you to choose. Enter **Untagged** or **0** for untagged traffic, or **1** to **4094** for a particular tag. Tagged checks only listen. They cannot ask a switch to forward traffic on that VLAN.
+- PiNT listens for one second, then waits up to five more seconds if necessary. It sends no join or leave if it sees traffic for the group during that first second, even on another port.
+- Finish or stop a PiNT Flow speed test or iPerf3 session before checking or listing streams. The same rule applies if Tap starts first. **Start listening** remains available.
 
 | Result | What PiNT saw | What to check |
 | --- | --- | --- |
@@ -78,7 +83,9 @@ The card covers the last five minutes. The bars on **Clocks** go back up to ten 
 | Arriving in bursts | A gap of a quarter of a second or more, which most receivers cannot hide | The source, then how busy the links between switches are |
 | Packets arrive more than once | Many repeated or late packets | A network loop, port mirroring or two paths to this port |
 | Two or more devices send to this address | Different senders using the same address and port | Give each stream its own address |
-| Nothing arrived | PiNT asked, and nothing came within five seconds | Whether the source is sending. With IGMP snooping on, this VLAN also needs a querier |
+| Choose a VLAN | More than one VLAN matched | Select a row or enter a VLAN before checking again |
+| Could not join | The adapter rejected the join requests | The link and packet capture access |
+| Nothing arrived | No matching stream reached this port | The source, UDP port and VLAN. With IGMP snooping on, this VLAN also needs a querier |
 | The stream stopped | It arrived for a moment, then went quiet | The source, and that this VLAN has a querier |
 | The source started again | The packet numbers jumped during the check | Try again |
 | Arriving | No packet numbers that PiNT can read, so loss cannot be counted | The receiver's own error count |
@@ -111,7 +118,7 @@ A querier cannot be asked directly. **Nudge querier**, on the **Querier** page, 
 - IGMPv2 joins for the PTP groups, 224.0.1.129 to 224.0.1.132, and for the groups where streams are announced, 239.255.255.255, 239.195.255.255 and 224.2.127.254. They go out at the start, after each general query and once a minute.
 - An mDNS question for Dante device names. The gap between questions doubles each time.
 - For a nudge only, joins and leaves for one random group in 239.253.0.0/16.
-- For a stream check only, a join for that stream if it is not already arriving, repeated once if nothing comes, then a leave.
+- For a stream check only, an untagged join if the group was quiet and no tagged VLAN was requested. PiNT can retry once after a second. Stop cancels the retry. PiNT sends a leave only if the adapter accepted a join.
 
 **List arriving streams** sends nothing. PiNT does not contact devices one by one, change any settings or use Dante control messages.
 
@@ -130,6 +137,8 @@ A querier cannot be asked directly. **Nudge querier**, on the **Querier** page, 
 - Dante names are read from mDNS using service details published by the open-source [netaudio](https://github.com/chris-ritsen/network-audio-controller) project. Devices managed by Dante Domain Manager may not appear.
 
 ## Test status
+
+The 2.0.1 checks used simulated packets, clocks and adapters, including tagged traffic and multiple ports on one group. No switch or live AV traffic was involved.
 
 PiNT Tap has been tested offline with made-up packets. Version 1.9.0 also ran twice for three minutes on a live network with no AV equipment. It found the router's IGMP querier and correctly reported no clock and no Dante devices. In the second run, the multicast filtering check correctly picked out another computer's join. That network does not filter multicast, so the check has not been tried with IGMP snooping on.
 

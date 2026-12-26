@@ -1,7 +1,7 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-2.0.0-blue)
+![Source version](https://img.shields.io/badge/source-2.0.1-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
@@ -110,6 +110,17 @@ The Windows executable is unsigned. Mac builds are ad-hoc signed,
 warnings or launch restrictions may apply. CI builds Windows x64, Apple Silicon
 and Intel packages and runs offline tests. Physical network capture acceptance
 testing and Apple distribution signing/notarisation remain outstanding.
+
+## What's new in 2.0.1
+
+- PiNT Tap checks the whole multicast group before joining. It leaves existing traffic alone even
+  when another UDP port is in use.
+- Select a stream to fill in its address, port and VLAN. Tap keeps separate VLANs apart and detects
+  interruptions even when other traffic continues.
+- Repeated packets can no longer hide a lost RTP packet or PTP Sync message.
+- PiNT Flow and Tap prevent overlapping speed tests and stream checks. You can still listen while testing.
+- Drag long tables and text boxes by any part of the scrollbar handle.
+- See the [release notes](docs/release-notes-2.0.1.md) for details and test coverage.
 
 ## What's new in 2.0.0
 
@@ -369,6 +380,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v2.0.1](docs/release-notes-2.0.1.md)** | Safer multicast joins, VLAN selection, stream interruption and packet loss fixes, separate Flow and Tap measurements, and scrollbar fixes |
 | **[v2.0.0](docs/release-notes-2.0.0.md)** | New design for every page, with modern animations; PiNT Tap lists and checks streams and counts lost clock messages; link history in Monitor; safe with hardware addresses that macOS 27 hides; 93 new tests |
 | **[v1.9.1](docs/release-notes-1.9.1.md)** | Fixes from a full review: scans stay on the chosen adapter with its current details; PiNT Tap checks each VLAN separately; iPerf3 stop, Monitor, SNMP preset, mDNS CSV and layout fixes; 75 new tests |
 | **[v1.9.0](docs/release-notes-1.9.0.md)** | PiNT Tap for Dante and AES67 networks: IGMP querier, PTP clock leaders, Dante devices and multicast filtering; blank pages fixed on Mac; window size fixed on Windows; buttons kept in view in small windows; 103 new tests |
@@ -425,6 +437,7 @@ PiNT-Desktop/
 - [x] **v1.9.0** adds PiNT Tap for Dante and AES67 networks under Diagnose → PiNT Tap, and fixes blank pages on Mac, the window size on Windows and buttons hidden in small windows
 - [x] **v1.9.1** fixes the faults found in a full review of 1.9.0, mainly in how scans use adapters and how PiNT Tap treats VLANs
 - [x] **v2.0.0** redesigns every page with modern animations, and adds stream checks and clock delivery to PiNT Tap
+- [x] **v2.0.1** fixes multicast group handling, stream and clock measurements, overlapping speed tests and scrollbar dragging
 - [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation
 
 ---

@@ -20,8 +20,8 @@ _IDLE = Card("Ready to listen",
              f"settings. Allow {span(QUERY_WAIT)} for a querier to appear.")
 _UNCHECKED = Card("Not checked", level="dim")
 _STREAM_IDLE = Card("Check a stream, or list what arrives",
-                    "A check asks for one stream, measures it for 10 s and leaves it again. The list only listens, "
-                    "so it shows the streams that arrive without PiNT asking.")
+                    "Select a row or enter an address. PiNT listens first. If it needs to join a group, "
+                    "it leaves afterwards. Use a port carrying no live production traffic.")
 _CLOCK_HELP = ("Each clock domain should have one leader. AES67 adds a PTPv2 leader beside the PTPv1 one, "
                "so one of each is normal.")
 _QUERIER_HELP = ("With IGMP snooping on, each VLAN needs one querier to keep multicast flowing. A querier cannot "
@@ -88,10 +88,11 @@ class TapTab:
         tools.pack(fill="x")
         row = ctk.CTkFrame(tools, fg_color="transparent", corner_radius=0)
         row.pack(fill="x", padx=18, pady=14)
-        self._address = widgets.field(row, "Multicast address", widgets.entry, width=170,
+        self._address = widgets.field(row, "Multicast address", widgets.entry, width=152,
                                       placeholder_text="239.69.1.20")
-        self._port = widgets.field(row, "Port", widgets.entry, width=76, placeholder_text="Any")
-        for box in (self._address, self._port):
+        self._port = widgets.field(row, "Port", widgets.entry, width=68, placeholder_text="Any")
+        self._vlan = widgets.field(row, "VLAN", widgets.entry, width=88, placeholder_text="Any")
+        for box in (self._address, self._port, self._vlan):
             box.bind("<Return>", lambda event: self._check_stream(), add="+")
         self._check_btn = widgets.primary_button(row, "Check stream", self._check_stream, width=124)
         self._check_btn.pack(side="left", anchor="s")
@@ -247,7 +248,8 @@ class TapTab:
         chosen = self._stream_tree.selection()
         if chosen and not self.checking:
             address, _, port = self._stream_tree.set(chosen[0], "address").partition(":")
-            for box, text in ((self._address, address), (self._port, port)):
+            vlan = self._stream_tree.set(chosen[0], "vlan")
+            for box, text in ((self._address, address), (self._port, port), (self._vlan, vlan)):
                 box.delete(0, "end")
                 box.insert(0, text)
 
@@ -261,10 +263,16 @@ class TapTab:
         problem = tap_streams.refuse(address)
         if not problem and port and not (port.isdecimal() and len(port) < 6 and 0 < int(port) < 65536):
             problem = "Enter a port from 1 to 65535, or leave it empty to accept any."
+        vlan = self._vlan.get().strip().lower()
+        if vlan == "untagged":
+            vlan = "0"
+        if not problem and vlan and not (vlan.isdecimal() and len(vlan) <= 4 and int(vlan) <= 4094):
+            problem = "Enter a VLAN from 1 to 4094, type Untagged, or leave it empty for any VLAN."
         if problem:
             self._refuse("Check the address", problem)
         else:
-            self._run(StreamCheck(self._state.selected_iface, address, int(port) if port else None))
+            self._run(StreamCheck(self._state.selected_iface, address, int(port) if port else None,
+                                  int(vlan) if vlan else None))
 
     def _scan_port(self):
         if self.checking:
@@ -301,6 +309,7 @@ class TapTab:
         if self._listener or self._check:
             self.stop_workers(wait=0)
             self._listener = self._check = self._flows = self._refused = None
+            self._vlan.delete(0, "end")
             self._stream_tree.configure(displaycolumns=[name for name in self._scanned if name != "rate"])
             self._tick()
 

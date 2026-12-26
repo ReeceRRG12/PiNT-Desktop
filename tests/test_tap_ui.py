@@ -71,7 +71,7 @@ COLUMNS = ["stream", "address", "sender", "format", "rate", "clock", "heard", "v
 
 def build(tab, parent):
     for name in ("_start_btn", "_stop_btn", "_copy_btn", "_nudge_btn", "_check_btn", "_scan_btn", "_status",
-                 "_changes", "_address", "_port", "_facts", "_beat_note"):
+                 "_changes", "_address", "_port", "_vlan", "_facts", "_beat_note"):
         setattr(tab, name, Widget())
     tab._edge = Widget(fg_color=theme.DIVIDER)
     card = lambda: (Widget(), Widget(), Widget())
@@ -285,8 +285,31 @@ class StreamTests(PageTest):
                                       ("239.69.1.20", " 4321 ", 4321), ("239.69.1.20:5004", "4321", 4321)):
             with self.subTest(address=address, port=port):
                 self.enter(address, port)
-                self.one.assert_called_with("en7", "239.69.1.20", wanted)
+                self.one.assert_called_with("en7", "239.69.1.20", wanted, None)
                 self.tab._stop_check()
+
+    def test_selecting_a_stream_keeps_its_vlan_including_untagged(self):
+        self.scan.running = False
+        flows = tuple(Flow(vlan, "10.20.0.21", "239.69.1.20", 5004, 9.4e6) for vlan in (10, 20, None))
+        self.scan.view = lambda made: Finding(Card("3 streams arrive"), flows=flows)
+        self.tab._scan_port()
+        tree = self.tab._stream_tree
+        for item, label, vlan in zip(tree.order, ("10", "20", "Untagged"), (10, 20, 0), strict=True):
+            tree.chosen = (item,)
+            self.tab._choose(None)
+            self.assertEqual(self.tab._vlan.text, label)
+            self.tab._check_stream()
+            self.one.assert_called_with("en7", "239.69.1.20", 5004, vlan)
+            self.tab._stop_check()
+        self.tab.on_interface_changed()
+        self.assertEqual(self.tab._vlan.text, "")
+
+    def test_invalid_vlan_cannot_start_a_check(self):
+        for invalid in ("-1", "4095", "10a", "10.5"):
+            self.tab._vlan.text = invalid
+            self.enter("239.69.1.20")
+            self.assertIn("Enter a VLAN", self.tab._found[2].cget("text"))
+        self.one.assert_not_called()
 
     def test_nothing_is_checked_during_a_speed_test(self):
         self.state.flow_busy = True

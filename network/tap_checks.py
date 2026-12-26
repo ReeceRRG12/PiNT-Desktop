@@ -1,7 +1,7 @@
 """Two short checks for PiNT Tap: which streams reach this port, and how well one of them arrives.
 
-Scanning the port only listens. Checking a stream joins it if it is not already here, then leaves
-again so that a video stream does not keep filling the port.
+Scanning the port only listens. A stream check can join a quiet group and leaves it afterwards.
+IGMP membership covers the whole multicast group. The UDP port only selects what to measure.
 """
 
 from time import monotonic
@@ -38,19 +38,26 @@ class _Check(Worker):
 
     def _gather(self, sock, seconds, take, *, until=lambda: False, share=(0, 1)):
         """Pass each frame to take for this long, or until something is true. Return the time spent."""
-        start = self._heard = monotonic()
+        start = monotonic()
+        first = last = None
         while (now := monotonic()) - start < seconds and not self._stop.is_set():
             done = share[0] + (share[1] - share[0]) * (now - start) / seconds
             self._finding = Finding(self._finding.card, self._finding.facts, done)
+            heard = False
             for ready in sock.select([sock], 0.1):
                 for frame, size, when in adapters.frames(ready):
-                    take(frame, size, when)
-                    self._heard = 0  # Something came, so take the time below.
-            if not self._heard:
-                self._heard = monotonic()
+                    if take(frame, size, when):
+                        heard = True
+            if heard:
+                last = monotonic()
+                if first is None:
+                    first = last
             if until():
                 break
-        return max(0.001, monotonic() - start)
+        end = monotonic()
+        # Capture timestamps only cover gaps between packets. Include both edges of the sample.
+        self._quiet = max(first - start, end - last) if first is not None else end - start
+        return max(0.001, end - start)
 
     def _say(self, value, note=""):
         self._finding = Finding(Card(value, note), share=self._finding.share)
@@ -78,50 +85,77 @@ class StreamCheck(_Check):
 
     LISTEN, WAIT, MEASURE = 1, 5, 10
 
-    def __init__(self, iface, group, port=None):
+    def __init__(self, iface, group, port=None, vlan=None):
         super().__init__(iface)
-        self.group, self.port = group, port
-        self.filter = _tagged(f"udp and dst host {group}")
+        self.group, self.port, self.vlan = group, port, vlan
+        self.filter = _tagged(f"ip and dst host {group}")
 
     def _work(self, link, sock):
         self._shorten(sock, _HEADERS)
         self._say(f"Checking {self.group}", "Listening first, in case it already arrives.")
-        meter, asked = Meter(self.port), None
-        self._gather(sock, self.LISTEN, meter.add, share=(0, 0.06))
-        already = bool(meter.senders)
+        meter = Meter(self.port, self.vlan)
+        present = False
+
+        def listen(frame, size, when):
+            nonlocal present
+            # The capture filter selects the group. Even another port is evidence of a receiver.
+            present = True
+            return meter.add(frame, size, when)
+
+        self._gather(sock, self.LISTEN, listen, share=(0, 0.06))
+        asked = None
         try:
-            if not already and not self._stop.is_set():
-                asked = monotonic()
-                self._say(f"Asking for {self.group}", "PiNT has joined it and is waiting for the first packet.")
-                # Nothing confirms that a join arrived, so send it again after a second.
-                for part in (1, self.WAIT - 1):
-                    adapters.send(sock, packets.join(link.mac, link.address, self.group))
-                    self._gather(sock, part, meter.add, until=lambda: meter.senders,
-                                 share=(0.06, 0.12) if part == 1 else (0.12, 0.35))
+            if not meter.senders and not self._stop.is_set():
+                # Our IGMP reports are untagged. Never send one for a tagged VLAN.
+                passive = present or bool(self.vlan)
+                self._say(f"Waiting for {self.group}", "Listening for the selected stream." if passive else
+                          "Asking for the group and waiting for the first packet.")
+                for part, share in ((1, (0.06, 0.12)), (self.WAIT - 1, (0.12, 0.35))):
+                    if self._stop.is_set():
+                        return
+                    if not passive and (asked is not None or not present):
+                        sent = adapters.send(sock, packets.join(link.mac, link.address, self.group))
+                        if sent and asked is None:
+                            asked = monotonic()
+                        if not sent and asked is None and part != 1:
+                            self._finding = Finding(Card("Could not join", "The adapter rejected the IGMP join. "
+                                                         "Check the link and capture access.", "warn"))
+                            self._finish("")
+                            return
+                    self._gather(sock, part, listen, until=lambda: meter.senders, share=share)
                     if meter.senders:
                         break
             if not self._stop.is_set():
-                self._measure(link, sock, meter, already, asked and monotonic() - asked)
+                delay = monotonic() - asked if asked is not None else None
+                self._measure(link, sock, meter, delay)
         finally:
-            # On a switch with fast leave, this can also stop it for another device on this port.
-            # That device would already have been receiving it, and then PiNT never joined.
             if asked is not None:
                 adapters.send(sock, packets.leave(link.mac, link.address, self.group))
 
-    def _measure(self, link, sock, meter, already, delay):
+    def _measure(self, link, sock, meter, delay):
         if not meter.senders:
             where = f"{self.group}:{self.port}" if self.port else self.group
-            self._finding = Finding(Card(
-                "Nothing arrived", f"PiNT asked for {where} and waited {self.WAIT} s. Either nothing is sending to it, "
-                "or the network did not pass it on. With IGMP snooping on, that needs a querier on this VLAN.", "warn"))
+            if delay is None:
+                scope = f"on VLAN {self.vlan}" if self.vlan else "at this switch port"
+                note = f"PiNT listened for {where} {scope} without joining the group. Check the port and VLAN."
+            else:
+                note = (f"PiNT asked for {where} and waited {self.WAIT} s. Either nothing is sending to it, "
+                        "or the network did not pass it on. With IGMP snooping on, that needs a querier on this VLAN.")
+            self._finding = Finding(Card("Nothing arrived", note, "warn"))
             self._finish("")
             return
         self._say(f"Measuring {self.group}", f"Counting packets for {self.MEASURE} s.")
+        self._gather(sock, 0.5, meter.add, share=(0.35, 0.38))  # Let the switch settle.
+        if self._stop.is_set():
+            return
+        # With Port left blank, follow the busiest port from the sample throughout the check.
+        # Reports on the next port must not keep a stopped stream alive.
+        (_, _, port), sender = meter.main
         # MPEG-TS numbers its packets deep inside each frame.
-        self._shorten(sock, _WHOLE if meter.mpeg else _HEADERS)
-        self._gather(sock, 0.5, lambda *frame: None, share=(0.35, 0.38))  # Let the switch settle.
-        fresh, dropped, errors = Meter(self.port), adapters.missed(sock), _errors(link.name)
-        fresh.mpeg = meter.mpeg
+        self._shorten(sock, _WHOLE if sender.is_mpeg else _HEADERS)
+        fresh = Meter(port, self.vlan)
+        fresh.vlans.update(meter.vlans)
+        dropped, errors = adapters.missed(sock), _errors(link.name)
         seconds = self._gather(sock, self.MEASURE, fresh.add, share=(0.38, 1))
         if self._stop.is_set():
             return
@@ -133,6 +167,6 @@ class StreamCheck(_Check):
         else:
             self._finding = judge(
                 fresh, self.group, seconds, missed=None if missed is None else missed - (dropped or 0),
-                errors=_errors(link.name) - errors, already=already, delay=delay,
-                quiet=monotonic() - self._heard)
+                errors=_errors(link.name) - errors, already=delay is None, delay=delay,
+                quiet=self._quiet)
         self._finish("")

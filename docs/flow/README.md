@@ -1,6 +1,8 @@
 # PiNT Flow in Desktop
 
-Field guide for **PiNT Desktop 2.0.0**. Open **PiNT Flow** under **Speed & AV** in the sidebar, or press **Command-Shift-F** on macOS or **Ctrl-Shift-F** on Windows. **Speed test** opens first.
+Field guide for **PiNT Desktop 2.0.1**. Open **PiNT Flow** under **Speed & AV** in the sidebar, or press **Command-Shift-F** on macOS or **Ctrl-Shift-F** on Windows. **Speed test** opens first.
+
+Wait for PiNT Tap to finish **Check stream** or **List arriving streams** before starting a speed test or an iPerf3 client or server. You can also stop the check in Tap. This keeps the tests from affecting one another. Tap can still listen for clocks, announcements and devices.
 
 ## LAN speed test
 

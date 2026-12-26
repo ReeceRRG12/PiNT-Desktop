@@ -592,18 +592,24 @@ class ScrollBar(Drawn):
             self._first, self._last = ends
             self.paint()
 
-    def _length(self):
-        return max(1, self.winfo_width() if self._across else self.winfo_height())
+    def _handle(self):
+        """Use the same pixels for drawing, grabbing and dragging, even on long lists."""
+        length = max(1, self.winfo_width() if self._across else self.winfo_height())
+        visible = self._last - self._first
+        # Keep some travel on short tracks even when the usual minimum would fill them.
+        minimum = min(self.px(28), max(1, length // 2))
+        size = max(minimum, visible * length)
+        travel = length - size
+        start = self._first * travel / (1 - visible) if travel else 0
+        return start, size, travel
 
     def paint(self):
         self.clear()
         if self._first <= 0 and self._last >= 1:
+            self._held = None
             return
-        length, thick, gap = self._length(), self.px(5), self.px(2)
-        size = max(self.px(28), (self._last - self._first) * length)
-        # A handle kept long enough to grab still has to reach both ends.
-        room = max(0.0001, 1 - (self._last - self._first))
-        start = self._first / room * (length - size)
+        start, size, _ = self._handle()
+        thick, gap = min(size, self.px(5)), self.px(2)
         width, height = (size, thick) if self._across else (thick, size)
         x, y = (start, gap) if self._across else (gap, start)
         Pill(self, x, y, width, height, thick / 2,
@@ -614,18 +620,25 @@ class ScrollBar(Drawn):
         self.paint()
 
     def _at(self, event):
-        return (event.x if self._across else event.y) / self._length()
+        return event.x if self._across else event.y
 
     def _press(self, event):
+        self._held = None
+        start, size, travel = self._handle()
+        if not travel:
+            return
         at = self._at(event)
-        if self._first <= at <= self._last:
-            self._held = at - self._first
+        if start <= at <= start + size:
+            self._held = at - start
         else:
-            self._command("scroll", -1 if at < self._first else 1, "pages")
+            self._command("scroll", -1 if at < start else 1, "pages")
 
     def _drag(self, event):
         if self._held is not None:
-            self._command("moveto", self._at(event) - self._held)
+            _, _, travel = self._handle()
+            if travel:
+                position = min(1, max(0, (self._at(event) - self._held) / travel))
+                self._command("moveto", position * (1 - (self._last - self._first)))
 
     def _release(self, _event):
         self._held = None

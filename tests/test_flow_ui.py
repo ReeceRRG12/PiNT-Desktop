@@ -88,7 +88,8 @@ class EngineSelectionTests(unittest.TestCase):
         state = SimpleNamespace(session=SessionManager(), flow_busy=False, selected_iface="en7")
         with patch.object(self.ui_engine, "bundled_path", return_value=bundled), patch.object(
                 self.ui_engine, "discover", return_value=bundled) as discover:
-            tab = FlowTab(Mock(), Mock(), state, Mock(), Mock(), Mock())
+            self.tap_checking = Mock(return_value=False)
+            tab = FlowTab(Mock(), Mock(), state, Mock(), Mock(), Mock(), tap_checking=self.tap_checking)
             self.assertEqual(tab._view, "Native")
             discover.assert_not_called()
             tab._visit("Client")
@@ -114,6 +115,23 @@ class EngineSelectionTests(unittest.TestCase):
             tab._begin()
             self.assertEqual(launch.call_args.args[0], "prepare")
         self.choose.assert_not_called()
+
+    def test_tap_check_blocks_iperf3_including_after_client_preparation(self):
+        tab = self.start_tab()
+        self.finish_probe(tab)
+        self.tap_checking.return_value = True
+        with patch.object(tab, "_launch") as launch, patch.object(tab, "_new_job") as job:
+            for view in ("Client", "Server"):
+                tab._view = view
+                tab._status.reset_mock()
+                tab._begin()
+                self.assertIn("Wait for PiNT Tap", tab._status.configure.call_args.kwargs["text"])
+            tab._status.reset_mock()
+            tab._start_client(Mock())  # The user accepted a review prepared before Tap started.
+            self.assertIn("Wait for PiNT Tap", tab._status.configure.call_args.kwargs["text"])
+            self.assertFalse(tab.state.flow_busy)
+            launch.assert_not_called()
+            job.assert_not_called()
 
     def test_override_and_restore_are_shared_and_locked_while_busy(self):
         tab = self.start_tab()
@@ -169,7 +187,8 @@ class NativeViewTests(unittest.TestCase):
         self.enterContext(patch.object(FlowTab, "_build", build_controls))
         state = SimpleNamespace(session=SessionManager(), flow_busy=False,
                                 selected_iface="en7", attachment=Mock(active=True))
-        self.tab = FlowTab(Mock(), Mock(), state, Mock(), Mock(), Mock())
+        self.tap_checking = Mock(return_value=False)
+        self.tab = FlowTab(Mock(), Mock(), state, Mock(), Mock(), Mock(), tap_checking=self.tap_checking)
         self.addCleanup(self.tab.stop_workers)
         self.tab.on_show()
 
@@ -234,6 +253,7 @@ class NativeViewTests(unittest.TestCase):
         self.assertIsNone(tab._worker)
 
     def test_memory_run_enters_history_once(self):
+        self.tap_checking.return_value = True  # In-memory simulation does not use the link.
         tab = self.tab
         tab._host.get.return_value = "example.invalid"
         tab._begin()
@@ -391,6 +411,22 @@ class NativeViewTests(unittest.TestCase):
         current()
         self.snapshot.assert_called_with("en7", native=True)
         self.assertIsNone(self.tab._setup)
+
+    def test_tap_check_blocks_live_flow_but_keeps_the_form_for_retry(self):
+        form = self.setup_form()
+        form.host.set("192.0.2.51")
+        self.tap_checking.return_value = True
+        with patch.object(self.tab, "_launch") as launch:
+            self.tab._begin()
+            self.assertIn("Wait for PiNT Tap", self.tab._status.configure.call_args.kwargs["text"])
+            self.factory.assert_not_called()
+            launch.assert_not_called()
+            self.assertIs(self.tab._setup, form)
+            self.assertFalse(self.tab.state.flow_busy)
+            self.tap_checking.return_value = False
+            self.tab._other_active.return_value = True  # Listening alone is allowed.
+            self.tab._begin()
+            launch.assert_called_once_with("native", self.factory.return_value.run)
 
     def test_limited_diagnostic_needs_explicit_choice_and_start(self):
         form = self.setup_form()

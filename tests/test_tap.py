@@ -952,7 +952,6 @@ class StreamTests(unittest.TestCase):
     def judge(self, frames, port=None, seconds=10, **kw):
         meter = Meter(port)
         frames = sorted(((item[0], order, item[1]) for order, item in enumerate(frames)), key=lambda item: item[:2])
-        meter.mpeg = kw.pop("mpeg", False)
         for when, _, data in frames:
             meter.add(data, len(data), 1000 + when)
         found = judge(meter, "239.69.1.20", seconds, **kw)
@@ -1348,11 +1347,93 @@ class CheckTests(unittest.TestCase):
                          ("Losing packets", "Already here"))
 
     def test_nothing_arriving_is_explained_and_the_group_is_still_left(self):
-        sock = PretendSocket(self.stream(0, 30, port=6000), until=30)  # Another port is not what was asked for.
+        sock = PretendSocket(until=30)
         found = self.run_with(StreamCheck("en7", self.GROUP, 5004), sock)
         self.assertEqual([(round(when), what) for when, what, _ in sock.sent], [(1, "join"), (2, "join"), (6, "leave")])
         self.assertEqual((found.card.value, found.card.level), ("Nothing arrived", "warn"))
         self.assertIn("asked for 239.69.1.20:5004 and waited 5 s", found.card.note)
+
+    def test_existing_group_on_another_port_is_never_joined_or_left(self):
+        for extra in ([], self.stream(1.6, 30)):
+            sock = PretendSocket(self.stream(0, 30, port=6000) + extra, until=30)
+            found = self.run_with(StreamCheck("en7", self.GROUP, 5004), sock)
+            self.assertEqual(sock.sent, [])
+            self.assertEqual(found.card.value, "Arriving cleanly" if extra else "Nothing arrived")
+            if not extra:
+                self.assertIn("5004", found.card.note)
+                self.assertNotIn("PiNT asked", found.card.note)
+
+    def test_a_rejected_join_is_never_left_or_blamed_on_the_network(self):
+        sock = PretendSocket(until=30)
+        sock.works = False
+        sock.send = Mock(wraps=sock.send)
+        found = self.run_with(StreamCheck("en7", self.GROUP), sock)
+        self.assertEqual(sock.send.call_count, 2)
+        self.assertEqual((found.card.value, found.card.level), ("Could not join", "warn"))
+
+    def test_only_a_successful_join_is_timed_and_left(self):
+        sock = PretendSocket(self.stream(2.2, 30), until=30)
+        send = sock.send
+        sock.send = lambda data: -1 if sock.now < 2 else send(data)
+        found = self.run_with(StreamCheck("en7", self.GROUP), sock)
+        self.assertEqual([what for _, what, _ in sock.sent], ["join", "leave"])
+        self.assertIn(("First packet", "200 ms", "after asking"), found.facts)
+
+    def test_stopping_before_the_retry_does_not_join_again(self):
+        check = StreamCheck("en7", self.GROUP)
+        sock = PretendSocket(until=1.5, at_end=check.stop)
+        self.assertEqual(self.run_with(check, sock).card.value, "Stopped")
+        self.assertEqual([what for _, what, _ in sock.sent], ["join", "leave"])
+
+    def test_other_ports_cannot_hide_an_interruption(self):
+        frames = self.stream(0, 6) + self.stream(0, 30, port=5005, every=0.2)
+        for port in (5004, None):
+            sock = PretendSocket(frames, until=30)
+            found = self.run_with(StreamCheck("en7", self.GROUP, port), sock)
+            self.assertEqual(found.card.value, "The stream was interrupted")
+            self.assertIn("5.5 s", found.card.note)
+            self.assertEqual(sock.sent, [])
+
+    def test_an_interruption_at_the_start_of_measurement_is_counted(self):
+        frames = self.stream(0, 1.4) + self.stream(7.5, 25) + self.stream(0, 25, port=5005)
+        found = self.run_with(StreamCheck("en7", self.GROUP, 5004), PretendSocket(frames, until=30))
+        self.assertEqual(found.card.value, "The stream was interrupted")
+        self.assertIn("6.0 s", found.card.note)
+
+    def test_a_second_port_cannot_change_the_chosen_streams_format(self):
+        frames = self.stream(0, 25, skip=lambda n: n % 50 == 6)
+        frames += [(n / 2, mpeg(n, group=self.GROUP)) for n in range(50)]
+        found = self.run_with(StreamCheck("en7", self.GROUP), PretendSocket(frames, until=30))
+        self.assertEqual(found.card.value, "Losing packets")
+        self.assertIn(("Sent by", BOX, "to port 5004"), found.facts)
+
+    def test_a_row_checks_only_its_vlan_even_with_the_same_source(self):
+        target = self.stream(0, 30, vlan=10, skip=lambda n: n % 50 == 6)
+        frames = target + self.stream(0, 30, vlan=20) + self.stream(0, 30)
+        for vlan, expected in ((10, "Losing packets"), (20, "Arriving cleanly"),
+                               (0, "Arriving cleanly"), (None, "Choose a VLAN")):
+            with self.subTest(vlan=vlan):
+                sock = PretendSocket(frames, until=30)
+                found = self.run_with(StreamCheck("en7", self.GROUP, 5004, vlan), sock)
+                self.assertEqual(sock.sent, [])
+                self.assertEqual(found.card.value, expected)
+                if vlan:
+                    self.assertIn(f"VLAN {vlan}", report((), found)[-1])
+
+    def test_tagged_checks_never_send_untagged_joins_or_use_the_wrong_vlan(self):
+        for traffic in ([], self.stream(0, 30), self.stream(0, 30, vlan=20)):
+            sock = PretendSocket(traffic, until=30)
+            found = self.run_with(StreamCheck("en7", self.GROUP, 5004, 10), sock)
+            self.assertEqual(sock.sent, [])
+            self.assertEqual(found.card.value, "Nothing arrived")
+            self.assertIn("VLAN 10", found.card.note)
+
+    def test_a_vlan_appearing_midway_cannot_take_over_the_result(self):
+        frames = self.stream(0, 6, vlan=10) + self.stream(6, 30, vlan=20)
+        for vlan, expected in ((None, "Choose a VLAN"), (10, "The stream was interrupted")):
+            sock = PretendSocket(frames, until=30)
+            found = self.run_with(StreamCheck("en7", self.GROUP, 5004, vlan), sock)
+            self.assertEqual(found.card.value, expected)
 
     def test_a_stream_that_goes_quiet_again(self):
         sock = PretendSocket(self.stream(1.4, 1.6), until=30)

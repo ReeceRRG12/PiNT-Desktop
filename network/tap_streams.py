@@ -149,7 +149,12 @@ def table(announced, flows):
 class _Sender:
     """One device's packets to one port of the group."""
 
+    _LATE = 100
+    _WINDOW = (1 << _LATE) - 1
+
     def __init__(self, when, dscp):
+        self.is_mpeg = False
+        self._missing = 0
         self.packets = self.octets = self.numbered = 0
         self.lost = self.late = self.repeats = self.jumps = self.breaks = 0
         self.longest, self.last, self.dscp = 0.0, when, dscp
@@ -166,15 +171,24 @@ class _Sender:
             return
         self.numbered += 1
         step = number - self._highest & 0xFFFF
-        if step == 1:
-            self._highest = number
-        elif step == 0:
+        if step == 0:
             self.repeats += 1
         elif step < 3000:
+            # Bit zero is the packet just before the highest number. Keep only the
+            # last 100 positions, even when the sequence wraps or a large gap opens.
+            if self._missing or step > 1:
+                holes = (1 << min(step - 1, self._LATE)) - 1
+                self._missing = (self._missing << step & self._WINDOW) | holes
             self.lost, self._highest = self.lost + step - 1, number
-        elif step > 0xFFFF - 100:  # Late, so it was not lost after all.
-            self.lost, self.late = max(0, self.lost - 1), self.late + 1
+        elif step > 0xFFFF - self._LATE:
+            bit = 1 << (0xFFFF - step)
+            if self._missing & bit:
+                self._missing ^= bit
+                self.lost, self.late = self.lost - 1, self.late + 1
+            else:
+                self.repeats += 1
         else:
+            self._missing = 0
             self.jumps, self._highest = self.jumps + 1, number
 
     def mpeg(self, frame, at):
@@ -195,59 +209,75 @@ class _Sender:
 class Meter:
     """Measure one stream from the time, size and numbering of its packets."""
 
-    def __init__(self, port=None):
-        self._port, self.senders, self._latest = port, {}, {}
-        self.mpeg = False
+    def __init__(self, port=None, vlan=None):
+        # A blank field accepts any VLAN. Zero selects untagged frames, including priority tags.
+        self._port, self._vlan = port, vlan
+        self.senders, self._latest = {}, {}
+        self.vlans = set()
 
     def add(self, frame, size, when):
+        """Return true only for a packet of the requested stream."""
         found = stream(frame)
         if found is None:
             return
         (vlan, source, _, port), dscp, at = found
+        if self._vlan is not None and (vlan or 0) != self._vlan:
+            return
         if not port:
             sender = self._latest.get((vlan, source))
             if sender:
                 sender.octets += size
             return
         if self._port and port != self._port:
+            self._latest.pop((vlan, source), None)
             return
+        self.vlans.add(vlan)
         sender = self.senders.get((vlan, source, port))
         if sender is None:
             if len(self.senders) >= 64:
                 return
-            sender = self.senders[vlan, source, port] = self._latest[vlan, source] = _Sender(when, dscp)
+            sender = self.senders[vlan, source, port] = _Sender(when, dscp)
             octets = (frame[at - 4] << 8 | frame[at - 3]) - 8
-            self.mpeg = self.mpeg or (octets > 0 and octets % 188 == 0 and frame[at:at + 1] == b"\x47")
+            sender.is_mpeg = octets > 0 and octets % 188 == 0 and frame[at:at + 1] == b"\x47"
+        self._latest[vlan, source] = sender
         gap = when - sender.last
         if gap > sender.longest:
             sender.longest = gap
         sender.last, sender.packets, sender.octets = when, sender.packets + 1, sender.octets + size
-        if self.mpeg:
+        if sender.is_mpeg:
             sender.mpeg(frame, at)
         else:
             sender.rtp(frame, at)
+        return True
+
+    @property
+    def main(self):
+        return max(self.senders.items(), key=lambda item: item[1].octets)
 
 
 def judge(meter, group, seconds, *, missed=0, errors=0, already=False, delay=None, quiet=0.0):
     """Say how well a stream arrived.
 
     missed: packets this computer dropped, or None if it does not say. errors: receive errors at
-    the adapter. already: it arrived before PiNT asked. quiet: how long nothing had arrived at the end.
+    the adapter. already: it arrived before PiNT asked. quiet: longest silence at either end of the sample.
     """
-    (_, source, port), main = max(meter.senders.items(), key=lambda item: item[1].octets)
+    if len(meter.vlans) > 1:
+        return Finding(Card("Choose a VLAN", f"{group} arrived on more than one VLAN. Select the stream "
+                            "in the list or enter its VLAN, then check it again.", "warn"))
+    (vlan, _, port), main = meter.main
     total, longest = main.numbered + main.lost - main.repeats, max(main.longest, quiet)
-    numbered = (not meter.mpeg and main.numbered > 0.9 * main.packets and main.repeats < 0.9 * main.numbered
+    numbered = (not main.is_mpeg and main.numbered > 0.9 * main.packets and main.repeats < 0.9 * main.numbered
                 and main.jumps * 50 < main.packets)
-    lost = main.breaks if meter.mpeg else main.lost if numbered else None
+    lost = main.breaks if main.is_mpeg else main.lost if numbered else None
     rivals = sorted({str(IPv4Address(other)) for _, other, place in meter.senders if place == port})
     facts = (
         ("Rate", speed(main.octets * 8 / seconds), f"{main.packets / seconds:,.0f} packets/s"),
         ("Lost", "Unknown", "") if lost is None or missed else
-        ("Lost", f"{lost:,}" if lost else "None", "numbering breaks" if meter.mpeg else f"of {total:,} packets"),
+        ("Lost", f"{lost:,}" if lost else "None", "numbering breaks" if main.is_mpeg else f"of {total:,} packets"),
         ("Longest gap", brief(longest), "between packets"), ("Priority mark", marking(main.dscp), "DSCP"),
         ("First packet", "Already here", "before PiNT asked") if already else
         ("First packet", "Unknown" if delay is None else brief(delay), "after asking"),
-        ("Sent by", ", ".join(rivals[:3]), f"to port {port}"))
+        ("Sent by", ", ".join(rivals[:3]), f"to port {port}" + (f" on VLAN {vlan}" if vlan else "")))
     before = (" It was arriving before PiNT asked. Either a program on this computer uses it, or the switch "
               "sends it to every port." if already else "")
     blame = (f" This adapter also reported {errors:,} receive errors, so try another cable first." if errors else "")
@@ -271,7 +301,7 @@ def judge(meter, group, seconds, *, missed=0, errors=0, already=False, delay=Non
         card = Card("The source started again", "Its packet numbers jumped during the check, so loss was not "
                                                 f"judged. Try again.{before}", "warn")
     elif lost:
-        what = (f"MPEG-TS numbering broke {lost} times in {seconds:.0f} s." if meter.mpeg else
+        what = (f"MPEG-TS numbering broke {lost} times in {seconds:.0f} s." if main.is_mpeg else
                 f"{lost:,} of {total:,} packets ({_share(lost, total)}) never arrived.")
         doubt = " This computer does not say whether it dropped any itself." if missed is None else ""
         card = Card("Losing packets", f"{what} Check the ports along the path for errors, congestion and speed "

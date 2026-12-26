@@ -544,10 +544,72 @@ class ButtonRoomTests(unittest.TestCase):
         area._parent_canvas.configure.assert_called_once_with(yscrollcommand=bar.return_value.set)
         self.assertEqual(bar.call_args.args, (area._parent_frame, area._parent_canvas.yview))
 
-    def test_a_scroll_bar_shows_only_when_there_is_something_to_scroll(self):
+
+class ScrollBarTests(unittest.TestCase):
+    def bar(self, length=200, across=False, scale=1):
         bar = ScrollBar.__new__(ScrollBar)
-        bar._across, bar._held, bar._near, bar._first, bar._last = False, None, False, 0.0, 1.0
-        bar.clear, bar.px, bar.winfo_height = Mock(), lambda size: size, lambda: 300
+        bar._across, bar._held, bar._near, bar._first, bar._last = across, None, False, 0.0, 1.0
+        bar.clear, bar.px, bar._command = Mock(), lambda size: round(size * scale), Mock()
+        bar.winfo_height = lambda: 10 if across else length
+        bar.winfo_width = lambda: length if across else 10
+        return bar
+
+    def test_the_whole_handle_drags_to_both_ends_without_jumping(self):
+        for across in (False, True):
+            for scale, visible in ((1, 0.01), (1.5, 0.01), (1, 0.4)):
+                with self.subTest(across=across, scale=scale, visible=visible), patch("gui.widgets.Pill") as handle:
+                    bar = self.bar(across=across, scale=scale)
+                    bar.set(0, visible)
+                    size = handle.call_args.args[3 if across else 4]
+                    self.assertEqual(size, max(round(28 * scale), visible * 200))
+
+                    def point(at):
+                        return SimpleNamespace(x=at, y=-1) if across else SimpleNamespace(y=at, x=-1)
+
+                    for grab in (1, size / 2, size - 1):
+                        bar._command.reset_mock()
+                        bar._press(point(grab))
+                        bar._command.assert_not_called()
+                        for progress in (0, 0.5, 1, 1.1, -0.1):
+                            bar._drag(point(grab + progress * (200 - size)))
+                            command, first = bar._command.call_args.args
+                            self.assertEqual(command, "moveto")
+                            self.assertAlmostEqual(first, min(1, max(0, progress)) * (1 - visible))
+                        bar._release(None)
+                        bar._drag(point(100))
+                        self.assertEqual(bar._command.call_count, 5)
+
+    def test_only_the_track_outside_the_painted_handle_pages(self):
+        bar = self.bar()
+        with patch("gui.widgets.Pill"):
+            bar.set(0.495, 0.505)  # The 28-pixel handle runs from 86 to 114.
+            for y in (85, 87, 113, 115):
+                bar._press(SimpleNamespace(y=y))
+                bar._release(None)
+            self.assertEqual(bar._command.call_args_list, [call("scroll", -1, "pages"), call("scroll", 1, "pages")])
+
+    def test_short_tracks_keep_the_handle_inside_and_allow_travel_when_possible(self):
+        for length in (1, 20):
+            with self.subTest(length=length), patch("gui.widgets.Pill") as handle:
+                bar = self.bar(length)
+                bar.set(0.99, 1.0)
+                _, start, _, size = handle.call_args.args[1:5]
+                self.assertGreaterEqual(start, 0)
+                self.assertAlmostEqual(start + size, length)
+                bar._press(SimpleNamespace(y=length - 1))
+                bar._drag(SimpleNamespace(y=0))
+                if length == 1:
+                    bar._command.assert_not_called()
+                else:
+                    bar._command.assert_called_once_with("moveto", 0)
+                bar.set(0, 1)
+                bar._command.reset_mock()
+                bar._press(SimpleNamespace(y=0))
+                bar._drag(SimpleNamespace(y=length))
+                bar._command.assert_not_called()
+
+    def test_a_scroll_bar_shows_only_when_there_is_something_to_scroll(self):
+        bar = self.bar(300)
         with patch("gui.widgets.Pill") as handle:
             for first, last, shown in (("0.0", "0.8", (2, 0, 5, 240)), ("0.2", "1.0", (2, 60, 5, 240)),
                                        ("0.0", "1.0", None), ("0.0", "0.01", (2, 0, 5, 28)),

@@ -113,10 +113,11 @@ def _rate_cards(parent):
 
 
 class FlowTab:
-    def __init__(self, parent, root, state, indicator, other_active, workbook):
+    def __init__(self, parent, root, state, indicator, other_active, workbook, *, tap_checking):
         self.root, self.state, self.session = root, state, state.session
         self._parent = parent
         self._indicator, self._other_active, self._workbook = indicator, other_active, workbook
+        self._tap_checking = tap_checking
         self._events, self._generation = Queue(maxsize=256), 0
         self._epoch = self.session.generation
         self._endpoint = str(uuid4())
@@ -482,6 +483,13 @@ class FlowTab:
     def _scan_warning(self):
         return "Another tool is active and may affect the measurement." if self._other_active() else ""
 
+    def _tap_conflict(self):
+        """A live test could spoil a stream check. Listening on its own is fine."""
+        if not self._tap_checking():
+            return False
+        self._say("Wait for PiNT Tap to finish checking or listing streams, or stop it first.", t.WARNING)
+        return True
+
     def show_active(self):
         self._show(self._mode)
 
@@ -584,6 +592,8 @@ class FlowTab:
             return
         try:
             if self._view == "Server":
+                if self._tap_conflict():
+                    return
                 source, port = self._bind.get(), _port(self._server_port)
                 if source not in path.snapshot(self.state.selected_iface).addresses:
                     raise ValueError("Bind address unavailable. Change adapter or refresh the view.")
@@ -599,6 +609,8 @@ class FlowTab:
             source = self._source.get()
             if source == _UNAVAILABLE:
                 raise ValueError("No address on the selected adapter. Change adapter or select Use OS route.")
+            if self._tap_conflict():
+                return
             plan = Plan(path.validate_target(self._host.get()), _port(self._port),
                         "" if source == _OS else source, **self._options())
             binary, iface = self._binary, self.state.selected_iface
@@ -677,7 +689,8 @@ class FlowTab:
         return self._job
 
     def _start_client(self, review):
-        if engine.offline() or self.state.flow_busy or self._pending:
+        # Tap may have started while the iPerf3 addresses were being checked.
+        if engine.offline() or self.state.flow_busy or self._pending or self._tap_conflict():
             return
         self._show("Client")
         self._points.clear()
@@ -1340,7 +1353,7 @@ class _NativeSetup:
 
     def submit(self):
         tab = self.tab
-        if tab._pending or not self._current():
+        if tab._pending or not self._current() or tab._tap_conflict():
             return
         try:
             rate = "auto"
