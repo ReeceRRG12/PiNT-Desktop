@@ -8,11 +8,12 @@ import unittest
 from unittest.mock import patch
 
 from network import tap_snapshots as snapshots
+from network.tap_incidents import Journal
 from network.tap_packets import parse
 from network.tap_snapshots import Observation, Sample, compare, load, redacted, save
 from network.tap_state import TapState
 from network.tap_streams import Meter
-from test_tap import A1, B1, BOX, DESK, rtp, sync
+from test_tap import A1, B1, AMP, BOX, DESK, STAGE, rtp, sap, sync
 
 START = "2026-12-26T10:00:00.000000Z"
 LATER = "2026-12-26T17:00:00Z"
@@ -90,6 +91,26 @@ class SnapshotFiles(unittest.TestCase):
                 self.path.write_text(json.dumps(doc))
                 with self.assertRaises(ValueError):
                     load(self.path)
+
+    def test_compare_keeps_each_included_sender_even_when_the_table_abbreviates_them(self):
+        def record(second):
+            state = TapState(0, track=Journal().begin("listen", "en7", 0, 0))
+            rule = f"a=source-filter: incl IN IP4 {GROUP} {BOX} {second}\n"
+            state.add(parse(sap(STAGE + rule.encode(), vlan=12)), 1)
+            sample = snapshots.listener_sample(state, 10)
+            save(self.path, observation(sample))
+            return load(self.path)
+
+        a, b = record(DESK), record(AMP)
+        text = compare(a, b)
+        self.assertIn(f"{DESK} to {GROUP}:5004", text)
+        self.assertIn(f"{AMP} to {GROUP}:5004", text)
+        self.assertNotIn("Multiple sources", text)
+        self.assertNotIn(DESK, redacted(a))
+        with patch.object(snapshots, "_MAX_ANNOUNCEMENTS", 1):
+            limited, = record(DESK).samples
+            self.assertTrue(limited.partial)
+            self.assertEqual(len(limited.streams), 1)
 
     def test_priority_runs_must_fit_their_own_recording(self):
         original = self.path.read_bytes()

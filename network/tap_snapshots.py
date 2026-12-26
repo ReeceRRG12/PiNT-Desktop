@@ -15,6 +15,7 @@ from network.tap_state import CHANGE_WINDOW, CLOCK_WAIT, QUERY_WAIT
 SCHEMA = "pint.desktop.tap/1"
 AV_SCHEMA = "pint.desktop.tap/2"
 MAX_FILE = 4 * 1024 * 1024
+_MAX_ANNOUNCEMENTS = 8192
 _KINDS = {"listen": "Listener", "scan": "Port scan", "check": "Stream check", "watch": "Passive watch"}
 _SAMPLES = ("kind", "started", "seconds", "drops", "queriers", "leaders", "streams", "priorities",
             "loss", "partial", "target")
@@ -50,20 +51,40 @@ def _timing(track, end):
     return track.kind, track.utc, max(0, end - track.started), track.known_drops or track.drops
 
 
+def _announcements(state):
+    rows = []
+    partial = False
+    for (vlan, source, _), (items, _) in state._announced.items():
+        for item in items:
+            rule = item.source_filter
+            if rule and rule.include:
+                senders = sorted(rule.sources)
+            elif rule and item.sender == "Unknown":
+                # The origin was explicitly excluded and no sender is known.
+                partial = True
+                continue
+            else:
+                senders = (item.sender or source,)
+            for sender in senders:
+                if len(rows) == _MAX_ANNOUNCEMENTS:
+                    return tuple(rows), True
+                rows.append((vlan, sender, item.group, item.port))
+    return tuple(rows), partial
+
+
 def listener_sample(state, now):
     """Called under the listener lock. Use identities before device display names are substituted."""
     domains = state._domains
     queriers = tuple((item.vlan, item.address) for item in state._general(now))
     leaders = tuple((*key, leader.clock) for key, domain in domains.items() for leader in domain.active(now))
-    streams = tuple((vlan, item.sender or source, item.group, item.port)
-                    for (vlan, source, _), (items, _) in state._announced.items() for item in items)
+    streams, incomplete = _announcements(state)
     priorities, loss = [], []
     for item, beat in state.sync_sources():
         heard, missing, _ = beat.lately(now - state.started)
         if beat.usual and heard >= 20 and not state.track.known_drops:
             loss.append((len(priorities), missing, heard + missing))
         priorities.append(item)
-    partial = (state.joined is False or state._queriers.truncated or state._announced.truncated or
+    partial = (incomplete or state.joined is False or state._queriers.truncated or state._announced.truncated or
                domains.truncated or any(d.leaders.truncated or d.beats.truncated for d in domains.values()))
     return Sample(*_timing(state.track, now), queriers, leaders, streams, tuple(priorities), tuple(loss), partial,
                   av_periods=state.track.av_periods(now))
@@ -211,7 +232,7 @@ def _sample(data, av):
     for vlan, version, domain, clock in leaders:
         _vlan(vlan)
         _clock(version, domain, clock)
-    streams = _rows(data["streams"], 8192 if listen else 200 if kind == "scan" else 64, 4)
+    streams = _rows(data["streams"], _MAX_ANNOUNCEMENTS if listen else 200 if kind == "scan" else 64, 4)
     for vlan, source, group, port in streams:
         _vlan(vlan)
         if listen:  # A SAP description can give a hostname.
