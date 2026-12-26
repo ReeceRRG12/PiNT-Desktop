@@ -20,6 +20,7 @@ a = Analysis(
             'COPYING', 'COPYING.LIB', 'COPYING.NEWLIB',
         )],
         ('LICENSE',            '.'),
+        ('OPENSSL-LICENSE.txt', '.'),
         ('THIRD_PARTY.md',     '.'),
         ('logo.png',           '.'),
         ('logo.ico',           '.'),
@@ -96,7 +97,7 @@ a = Analysis(
     ],
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=['scripts/windows_libraries.py'],  # PyInstaller runs these before its own.
+    runtime_hooks=['scripts/windows_libraries.py', 'scripts/openssl_runtime.py'],
     excludes=[],
     noarchive=False,
     optimize=0,

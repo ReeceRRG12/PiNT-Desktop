@@ -251,7 +251,8 @@ class WindowsLibraryTests(unittest.TestCase):
 
     def test_it_runs_first_and_python_still_has_the_setting(self):
         self.build(self.BY_NAME)
-        self.assertEqual(self.recipe["Analysis"].call_args.kwargs["runtime_hooks"], ["scripts/windows_libraries.py"])
+        self.assertEqual(self.recipe["Analysis"].call_args.kwargs["runtime_hooks"],
+                         ["scripts/windows_libraries.py", "scripts/openssl_runtime.py"])
         # The setting is private to Python. If ctypes stops reading it, find another way to leave out PiNT's folder.
         code = importlib.util.find_spec("ctypes").loader.get_code("ctypes")
         self.assertIn(b"_LOAD_LIBRARY_SEARCH_DEFAULT_DIRS", marshal.dumps(code))

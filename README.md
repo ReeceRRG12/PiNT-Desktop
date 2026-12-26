@@ -1,7 +1,7 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-2.0.1-blue)
+![Source version](https://img.shields.io/badge/source-2.0.2-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
@@ -110,6 +110,13 @@ The Windows executable is unsigned. Mac builds are ad-hoc signed,
 warnings or launch restrictions may apply. CI builds Windows x64, Apple Silicon
 and Intel packages and runs offline tests. Physical network capture acceptance
 testing and Apple distribution signing/notarisation remain outstanding.
+
+## What's new in 2.0.2
+
+- Update OpenSSL to 3.5.10 LTS for the updater and PiNT Flow on all three platforms.
+- Stop asking for the optional legacy provider that caused a startup warning on Intel Macs.
+- Check both OpenSSL versions, certificate loading and TLS 1.3 in each finished package.
+- See the [release notes](docs/release-notes-2.0.2.md) for the full change list.
 
 ## What's new in 2.0.1
 
@@ -242,10 +249,26 @@ They do not scan your network or download releases.
 The [Flow field guide and handover](docs/flow/README.md) includes the optional
 loopback checks, supported formats and remaining physical tests.
 
-Build on the target operating system. macOS needs the Xcode Command Line Tools.
+For release builds, start with a clean Python 3.14.11 environment on the target system.
+Use the standard build with Tk. Install Rust and Perl. macOS needs the Xcode Command Line
+Tools. On Windows use an x64 Visual Studio developer prompt with native Perl.
+Before installing the remaining dependencies, run:
+
+```sh
+python scripts/build_cryptography.py
+python -m pip install -r requirements.txt
+python -m pip check
+```
+
+The first command builds cryptography 50.0.2 with a private static copy of OpenSSL 3.5.10
+from a SHA-256 checked archive. The release Python supplies its own copy of the same LTS
+version. Review both pins and the minimum patch and support date in
+[`scripts/check_tls.py`](scripts/check_tls.py) against the [OpenSSL release list](https://openssl-library.org/source/)
+when refreshing the build. The checks run at build time. Installed apps do not expire.
+
 Windows needs an x64 Cygwin toolchain with gcc-core, cygwin-devel, make,
 binutils, tar and gzip. Set `CYGWIN_ROOT` to its installation directory.
-The first step downloads and verifies pinned archives or reuses them from
+The engine build downloads and verifies pinned archives or reuses them from
 `build/engine-cache`.
 
 ```sh
@@ -253,10 +276,12 @@ python scripts/build_iperf.py
 
 # Windows: dist/pint.exe
 python -m PyInstaller --noconfirm pint.spec
+python scripts/check_tls.py dist/pint.exe
 
 # macOS: dist/PiNT.app (architecture follows the build Python)
 python -m PyInstaller --noconfirm pint-macos.spec
 codesign --verify --deep --strict dist/PiNT.app
+python scripts/check_tls.py dist/PiNT.app/Contents/MacOS/PiNT
 bash scripts/make_dmg.sh dist/PiNT.app dist/PiNT.dmg
 ```
 
@@ -380,6 +405,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v2.0.2](docs/release-notes-2.0.2.md)** | Update both OpenSSL libraries, clear the Intel Mac warning and check TLS in every package |
 | **[v2.0.1](docs/release-notes-2.0.1.md)** | Safer multicast joins, VLAN selection, stream interruption and packet loss fixes, separate Flow and Tap measurements, and scrollbar fixes |
 | **[v2.0.0](docs/release-notes-2.0.0.md)** | New design for every page, with modern animations; PiNT Tap lists and checks streams and counts lost clock messages; link history in Monitor; safe with hardware addresses that macOS 27 hides; 93 new tests |
 | **[v1.9.1](docs/release-notes-1.9.1.md)** | Fixes from a full review: scans stay on the chosen adapter with its current details; PiNT Tap checks each VLAN separately; iPerf3 stop, Monitor, SNMP preset, mDNS CSV and layout fixes; 75 new tests |
@@ -438,6 +464,7 @@ PiNT-Desktop/
 - [x] **v1.9.1** fixes the faults found in a full review of 1.9.0, mainly in how scans use adapters and how PiNT Tap treats VLANs
 - [x] **v2.0.0** redesigns every page with modern animations, and adds stream checks and clock delivery to PiNT Tap
 - [x] **v2.0.1** fixes multicast group handling, stream and clock measurements, overlapping speed tests and scrollbar dragging
+- [x] **v2.0.2** updates OpenSSL and checks the packaged TLS libraries on Windows and both Macs
 - [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation
 
 ---

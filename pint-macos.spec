@@ -8,7 +8,7 @@ a = Analysis(
     ['pint.py'],
     pathex=[], binaries=[('build/engine/iperf3', 'engine')],
     datas=[('logo.png', '.'), ('PiNT_InAppLogo.png', '.'),
-           ('LICENSE', '.'), ('THIRD_PARTY.md', '.'),
+           ('LICENSE', '.'), ('OPENSSL-LICENSE.txt', '.'), ('THIRD_PARTY.md', '.'),
            ('build/engine/IPERF3-LICENSE.txt', 'engine'),
            ('network/flow_contract/run-v1.schema.json', 'network/flow_contract'),
            ('network/flow_contract/LICENSE', 'network/flow_contract'),
@@ -19,7 +19,7 @@ a = Analysis(
                    *collect_submodules('zeroconf'), 'ifaddr',
                    'flow.brand', 'flow.native', 'flow.simulation',
                    'PIL._tkinter_finder', 'psutil'],
-    hookspath=[], hooksconfig={}, runtime_hooks=[], excludes=[], noarchive=False,
+    hookspath=[], hooksconfig={}, runtime_hooks=['scripts/openssl_runtime.py'], excludes=[], noarchive=False,
 )
 pyz = PYZ(a.pure)
 exe = EXE(
@@ -34,9 +34,9 @@ app = BUNDLE(
     coll, name='PiNT.app', icon='logo.png', bundle_identifier='com.pinetworktools.pint',
     info_plist={
         'CFBundleDisplayName': 'PiNT',
-        'CFBundleShortVersionString': '2.0.1',
-        'CFBundleVersion': '2.0.1',
-        'CFBundleGetInfoString': 'PiNT Desktop 2.0.1',
+        'CFBundleShortVersionString': '2.0.2',
+        'CFBundleVersion': '2.0.2',
+        'CFBundleGetInfoString': 'PiNT Desktop 2.0.2',
         'NSBonjourServices': ['_pint-flow._tcp'],
         'NSHighResolutionCapable': True,
         'NSLocalNetworkUsageDescription':
