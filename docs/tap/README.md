@@ -1,6 +1,6 @@
 # PiNT Tap
 
-Field guide for **PiNT Desktop 2.0.5**. Open **PiNT Tap** under **Speed & AV** in the sidebar.
+Field guide for **PiNT Desktop 2.0.6**. Open **PiNT Tap** under **Speed & AV** in the sidebar.
 
 PiNT Tap listens at one switch port on a Dante or AES67 network and helps an engineer answer these questions.
 
@@ -95,7 +95,7 @@ The card covers the last five minutes. The bars on **Clocks** go back up to ten 
 
 **Announced streams** appear while PiNT listens. Many AES67 devices and some video encoders announce their streams with SAP. The list shows each one's address, sender and format, and whether it follows a PTPv2 leader heard on the same VLAN. Some devices never announce their streams, so the list may not be complete.
 
-**List streams** counts for five seconds what already reaches this port, without asking for anything. With IGMP snooping working, a port should carry only the streams that something on it has asked for. If more than 10 Mbps arrives, the result turns amber.
+**List streams** counts for five seconds what already reaches this port, without asking for anything. With IGMP snooping working, a port should carry only the streams that something on it has asked for. At 10 Mbps or more, the result turns amber. For an announcement with an IPv4 source filter, the table counts only matching senders. Unmatched traffic can appear separately. Compare keeps individual addresses from inclusion lists.
 
 **Check stream** measures one stream for ten seconds. Select a row to fill in the address, UDP port and VLAN, or enter them yourself. The picture above shows 2.0.0, before the VLAN field was added.
 

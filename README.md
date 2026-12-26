@@ -12,8 +12,7 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 
 ## 🚀 Features
 
-- **Live LLDP & CDP capture:** detects both protocols simultaneously
-- **Auto protocol detection:** works with Cisco (CDP) and all other vendors (LLDP)
+- **Port ID** listens for LLDP and Cisco CDP together and shows the first usable switch announcement. The switch must advertise on the connected port.
 - **Multi-vendor LLDP support:** tested with TP-Link, Ruckus, UniFi and more
 - **Port ID card layout:** Switch, Port, Protocol, Model, IP and VLAN displayed as live info cards. If the switch also sends a port description or ID, it appears beneath the port
 - **Network adapter picker:** lists your current interfaces each time you open it, with a recommended highlight, and remembers your choice for the session. Scans then stay on that adapter. Choose Auto-detect to let your computer pick the route, for example to reach a host over a VPN
@@ -23,14 +22,14 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **[AV video path](docs/flow/README.md#av-video-path)** in PiNT Flow checks which DM-NVX-363 settings or custom bitrates fit a proposed path with headroom. Try the offline examples first. Live tests need an authorised maintenance window or isolated network and a compatible AV peer.
 - **[PiNT Tap](docs/tap/README.md)** listens at one switch port on a Dante or AES67 network. It shows the IGMP querier, PTP clock leaders and Dante devices, and flags likely multicast faults. It can watch a stream passively, show what changed around a dropout and compare a soundcheck or another port.
 - **mDNS / Bonjour browser:** discovers devices broadcasting on the local network
-- **Main or all services:** a short mDNS list for quick reference, or every service for Bonjour gateway config
+- **Main or all services** switches between common services and the full list PiNT recorded. Some background services are always hidden. Copy follows the view and search filter. CSV includes the full recorded list.
 - **mDNS address resolution:** prefers advertised SRV-target A/AAAA records, using the packet source as a fallback; proxy responses retain the service device address
 - **Extended IP & DHCP tab:** full adapter detail including DHCP server, lease info and scope options such as TFTP servers (66 and 150), boot file and search domains
 - **Colour-coded DHCP options:** flags standard, notable and unknown scope options at a glance
-- **ARP Scanner:** sweeps the local subnet with ARP to discover all active devices; shows IP, MAC and hostname; auto-detects subnet from selected adapter; one-click XLSX export for loading into PiNT Live
+- **ARP Scanner** suggests a subnet from the selected adapter and lists IPv4 devices that answer. It shows IP and MAC addresses and any hostnames it can resolve. Export the list as XLSX for PiNT Live.
 - **Port Scanner:** TCP connect-scan any host with presets (Top 20, Top 100, Web) or a custom port range; shows open ports with service name hints and a live progress bar
 - **SNMP Query:** GET or WALK any SNMP v1/v2c device using a community string; includes common OID presets for system info, interfaces, ARP table, routing table and LLDP remote table; no external dependencies
-- **Session-scoped export to XLS:** accumulate results across multiple scans and export as a single styled Excel file
+- **Session workbook** saves Port ID, IP and mDNS results to XLSX, with Flow and AV sheets when present.
 - **Export to CSV:** save mDNS scan results for reporting
 - **Copy to clipboard:** paste results directly into Teams or email. Click any value on Port ID or IP & DHCP to copy just that
 - **Modern desktop UI:** grouped navigation, clear result cards, sortable tables, a line that shows progress, and window sizing that respects display height and native DPI. Animations can be turned off
@@ -111,6 +110,12 @@ The Windows executable is unsigned. Mac builds are ad-hoc signed,
 warnings or launch restrictions may apply. CI builds Windows x64, Apple Silicon
 and Intel packages and runs offline tests. Physical network capture acceptance
 testing and Apple distribution signing/notarisation remain outstanding.
+
+## 2.0.6 in development
+
+- Port ID ignores withdrawn neighbours. Device searches and exports handle changed addresses, printer subtypes, filtered copies and damaged text.
+- Tap keeps sender and timing evidence separate. Flow reports small UDP losses and refreshes the selected source after adapter changes.
+- See the [local changes](docs/release-notes-2.0.6.md) for the full list.
 
 ## What's new in 2.0.5
 
@@ -337,7 +342,7 @@ PiNT-Desktop/
 ├── updater.py            # Stable release checks and verified downloads
 ├── tests/                # Offline regression tests
 ├── session.py            # Session state manager (cross-cutting)
-├── exporter.py           # XLS export logic (cross-cutting)
+├── exporter.py           # Excel and CSV exports
 ├── version_info.txt      # Windows EXE version metadata
 ├── requirements.txt
 ├── logo.png              # Taskbar / window icon
