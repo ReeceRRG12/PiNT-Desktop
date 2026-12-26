@@ -140,18 +140,22 @@ class MdnsTab:
 
     # ── Filter / view ─────────────────────────────────────────────────────────
 
+    def _matches(self):
+        query = self._filter_var.get().casefold()
+        for device in self._results:
+            values = tuple(device.get(key, "") for key in ("friendly", "type", "ip"))
+            if any(query in value.casefold() for value in values):
+                hidden = self._view_mode == "simple" and not device.get("simple", False)
+                yield device, values, hidden
+
     def _apply_filter(self, *_):
-        query = self._filter_var.get().lower()
         for row in self._tree.get_children():
             self._tree.delete(row)
         self._tree.say("Nothing here matches. Show all services, or change the filter." if self._results else
                        "Devices appear here after a scan")
         hidden = 0
-        for d in self._results:
-            values = tuple(d.get(key, "") for key in ("friendly", "type", "ip"))
-            if not any(query in value.lower() for value in values):
-                continue
-            if self._view_mode == "simple" and not d.get("simple", False):
+        for d, values, omitted in self._matches():
+            if omitted:
                 hidden += 1
             else:
                 self._tree.insert("", "end", values=values, tags=(d.get("raw", ""),))
@@ -172,14 +176,10 @@ class MdnsTab:
     # ── Copy / export ─────────────────────────────────────────────────────────
 
     def _copy(self):
-        if not self._results:
-            return
-        lines = ["Device Name\tService Type\tIP Address"]
-        for d in self._results:
-            if self._view_mode == "simple" and not d.get("simple", False):
-                continue
-            lines.append(f"{d.get('friendly','')}\t{d.get('type','')}\t{d.get('ip','')}")
-        widgets.copy_to_clipboard(self._root, "\n".join(lines))
+        lines = ["\t".join(values) for _, values, hidden in self._matches() if not hidden]
+        if lines:
+            lines.insert(0, "Device Name\tService Type\tIP Address")
+            widgets.copy_to_clipboard(self._root, "\n".join(lines))
 
     def _export_csv(self):
         if not self._results:

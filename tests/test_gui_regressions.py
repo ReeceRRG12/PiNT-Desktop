@@ -656,6 +656,22 @@ class MdnsExportTests(unittest.TestCase):
         tab._toggle_view()
         self.assertEqual(label(), "Show all services")
 
+    @patch("gui.mdns_tab.widgets.copy_to_clipboard")
+    def test_copy_includes_only_visible_devices(self, copy):
+        tab = self._tab()
+        tab._root, tab._filter_var = Mock(), Mock(get=Mock(return_value="CAFÉ"))
+        tab._results += [dict(friendly=name, type="Printer", ip="192.0.2.2", simple=True)
+                         for name in ("Back office", "Café")]
+        tab._view_mode = "simple"
+        tab._copy()
+        self.assertEqual(copy.call_args.args[1].splitlines()[1:], ["Café\tPrinter\t192.0.2.2"])
+        tab._view_mode = "full"
+        tab._copy()
+        self.assertEqual(len(copy.call_args.args[1].splitlines()), 3)
+        tab._filter_var.get.return_value = "no matches"
+        tab._copy()
+        self.assertEqual(copy.call_count, 2)
+
     def test_csv_export_opens_in_excel_with_its_accents(self):
         tab = self._tab()
         with tempfile.TemporaryDirectory() as tmp:
