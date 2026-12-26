@@ -91,6 +91,20 @@ class SnapshotFiles(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     load(self.path)
 
+    def test_priority_runs_must_fit_their_own_recording(self):
+        original = self.path.read_bytes()
+        for index in (0, 2):
+            doc = json.loads(original)
+            sample = doc["samples"][index]
+            run = sample["priorities"][0]["runs"][-1]
+            run[1] = sample["seconds"]
+            self.path.write_text(json.dumps(doc))
+            load(self.path)
+            run[1] += 1
+            self.path.write_text(json.dumps(doc))
+            with self.assertRaises(ValueError):
+                load(self.path)
+
     def test_duplicate_keys_non_finite_numbers_and_large_files_refused(self):
         original = self.path.read_text()
         for bad in ('{"label":"Other",' + original[1:], original.replace('"drops":0', '"drops":NaN')):

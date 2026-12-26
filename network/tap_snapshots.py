@@ -147,7 +147,7 @@ def _rows(value, limit, width):
     return tuple(map(tuple, rows))
 
 
-def _priority(data, listen):
+def _priority(data, listen, seconds):
     _fields(data, _PRIORITY)
     counts = _rows(data["counts"], 64, 2)
     runs = tuple(tap_qos.Run(*row) for row in _rows(data["runs"], 32, 4))
@@ -173,7 +173,7 @@ def _priority(data, listen):
     for run in runs:
         _seconds(run.start)
         _seconds(run.end)
-        _require(last <= run.start <= run.end)
+        _require(last <= run.start <= run.end <= seconds)
         last = run.end
         _integer(run.mark, 63)
         _integer(run.packets, remaining.get(run.mark, 0), 1)
@@ -220,7 +220,7 @@ def _sample(data, av):
             _address(source)
         _address(group, True)
         _integer(port, 65535, 1)
-    priorities = tuple(_priority(item, listen) for item in
+    priorities = tuple(_priority(item, listen, data["seconds"]) for item in
                        _array(data["priorities"], 512 if listen else 0 if kind == "scan" else 64))
     _require(len(set(map(_key, priorities))) == len(priorities))
     loss = _rows(data["loss"], len(priorities), 3)
