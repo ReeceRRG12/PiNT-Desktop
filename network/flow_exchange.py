@@ -322,7 +322,10 @@ def summary(run, redacted=False):
         if leg.seconds is not None:
             parts.append(f"{leg.seconds:.3f} s")
         if leg.loss_percent is not None:
-            parts.append(f"{leg.loss_percent:.2f}% UDP loss")
+            loss = "<0.01" if 0 < leg.loss_percent < 0.01 else f"{leg.loss_percent:.2f}"
+            parts.append(f"{loss}% UDP loss")
+            if leg.lost_packets is not None and leg.packets:
+                parts.append(f"{leg.lost_packets:,}/{leg.packets:,} packets lost")
         if leg.jitter_ms is not None:
             parts.append(f"{leg.jitter_ms:.3f} ms jitter")
         if leg.retransmits is not None:

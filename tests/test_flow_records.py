@@ -241,6 +241,15 @@ class ExchangeTests(unittest.TestCase):
         with patch.object(exchange, "MAX_FILE", 10), self.assertRaises(ValueError):
             exchange.load(self.path)
 
+    def test_summary_distinguishes_small_udp_loss_from_zero(self):
+        for redacted in (True, False):
+            for lost, expected in ((1, "<0.01%"), (0, "0.00%"), (10, "0.01%")):
+                leg = Leg(direction="upload", protocol="UDP", packets=100_000, lost_packets=lost,
+                          loss_percent=lost / 1000)
+                text = exchange.summary(Run(legs=[leg], protocol="UDP"), redacted=redacted)
+                self.assertIn(expected + " UDP loss", text)
+                self.assertIn(f"{lost}/100,000 packets lost", text)
+
     def test_copy_csv_and_redaction(self):
         text = exchange.summary(self.run)
         for piece in ("100.00 Mbps receiver", "A7", "LLDP", "path verified", "link changed",
