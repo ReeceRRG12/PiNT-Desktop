@@ -154,7 +154,7 @@ def _desktop(doc):
     return result
 
 
-def load(path):
+def load(path, *, allow_av=False):
     path = Path(path)
     if not path.is_file():
         raise ValueError("Choose a local JSON file.")
@@ -168,6 +168,9 @@ def load(path):
     except json.JSONDecodeError:
         doc = None  # Possibly newline-delimited iPerf3 JSON.
     if doc and "schema" in doc:
+        if allow_av and doc["schema"] == "pint.av.result/1":
+            from .flow_av_records import AVRecord
+            return AVRecord.read(data)
         if doc["schema"] in ("network.run/1", "network.group/1"):
             from .flow_native import read_native
             return [read_native(doc)]

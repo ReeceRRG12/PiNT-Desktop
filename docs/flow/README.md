@@ -1,8 +1,38 @@
 # PiNT Flow in Desktop
 
-Field guide for **PiNT Desktop 2.0.1**. Open **PiNT Flow** under **Speed & AV** in the sidebar, or press **Command-Shift-F** on macOS or **Ctrl-Shift-F** on Windows. **Speed test** opens first.
+Field guide for **PiNT Desktop 2.0.4**. Open **PiNT Flow** under **Speed & AV** in the sidebar, or press **Command-Shift-F** on macOS or **Ctrl-Shift-F** on Windows. **Speed test** opens first.
 
-Wait for PiNT Tap to finish **Check stream** or **List arriving streams** before starting a speed test or an iPerf3 client or server. You can also stop the check in Tap. This keeps the tests from affecting one another. Tap can still listen for clocks, announcements and devices.
+Finish or stop **Check stream**, **Watch 2 min** or **List streams** (list arriving streams) in PiNT Tap before starting a Flow test or server. Wait for any multicast leave to finish. The same exclusion applies when Flow starts first. Tap can still listen for clocks, announcements and devices.
+
+## AV video path
+
+Choose **Speed & AV → PiNT Flow → AV video path**. Desktop acts as the client at either end of the proposed path. It needs no local standalone Flow app. **Desktop AV verification is offline only.** A live test measures one synthetic unicast stream under the test conditions. It cannot certify codecs, picture quality, multicast delivery, IGMP or switch queues.
+
+### Try an example offline
+
+Leave **Simulation** selected and choose **Loss from 700 Mbps**. Select **Review load**, confirm the in-memory example and choose **Run example**. This sends no traffic. The [shared example](../../network/av/v1/examples/edge-result.json) loses 58 packets during each 700 Mbps probe. At 600 Mbps the 30-second confirmation delivers 600 Mbps with zero loss and 0.1 ms jitter. With 15% reserve and 5% AV allowance the working budget is **485 Mbps**. Adaptive 1080p60 fits. UHD30 needs 517 Mbps.
+
+### Set up an authorised test
+
+1. Put a laptop at each proposed endpoint. Use direct unicast IPv4 addresses without translation, an unambiguous route and an MTU of at least 1,228 bytes. Both computers need compatible iPerf3 engines. The reference uses 3.22.2.
+2. On the other computer choose **AV video path → Live peer** in a Flow build supporting [AV v1 supervision](../../network/av/v1/README.md#peers). An ordinary iPerf3 listener cannot provide continuous receiver feedback. Restrict access to the approved pair. The defaults are TCP 5212 for supervision and TCP plus UDP 5201 for iPerf3. The invitation protects the control session only.
+3. In Desktop select the adapter in the header and choose **Live · paired peer**. Check **Source IPv4**, **Peer IPv4** and both ports. Set **This laptop** to the actual location. Match the profile, bitrate, mode, direction and UDP ceiling on both computers, with opposite laptop locations. For **Encoder → decoder**, Desktop uploads at the encoder end or receives a reverse iPerf3 download at the decoder end. **Decoder → encoder** is a separate diagnostic and gives no forward recommendation.
+4. Both operators must review the load and duration. The peer operator confirms isolation or a maintenance window and selects **Start live peer**. Paste the private, single-use invitation in Desktop within two minutes. Choose **Review load**, confirm the isolated network or maintenance window for this run and select **Start AV test**. A plan mismatch blocks measurement. Changes require fresh approval.
+5. Use **Stop** at either end. Desktop cancels on adapter changes, loss of the selected link, address or route, interrupted monitoring, session clear or exit. No automatic reconnect or TCP measurement fallback occurs. Address checks cannot establish every physical hop.
+
+### Choose the budget and read the result
+
+- For a [DM-NVX-363 pair](../../network/av/v1/README.md#device-evidence), fixed mode allows 200 to 950 Mbps. Below 350 Mbps, 4K60 may go black. Adaptive sets a rate by input format. Budget 400 Mbps for 1080p60, 517 for UHD30, 750 for UHD60 and 782 for DCI 4K60. Variable mode budgets the 750 Mbps peak. **Custom bitrate** accepts 1 to 950 Mbps and gives no device recommendation.
+- **Quick profile check** probes the rate needed for the standard Flow reserve at 99% delivery, limited by the ceiling. **Stepped search** tries 100 Mbps increments and the exact ceiling. Probes last five seconds. The first non-clean probe ends the climb. A borderline result is repeated once and still counts. Desktop confirms the highest clean request for 30 seconds. A failed or borderline confirmation can fall back once to the preceding clean candidate.
+- The ceiling is 1 to 940 Mbps of UDP payload. One paced stream uses 1,200-byte UDP payloads. At 940 Mbps, tagged IPv4 Ethernet carries an estimated 995 Mbps on the wire. Allow up to 15 trials, 175 seconds of load and 240 seconds overall. Two consecutive receiver seconds with at least 1% loss or no delivery trigger a stop. Excessive pacing, broken supervision or two seconds without feedback also end the run.
+- **Details** shows requested and achieved sender rates, receiver throughput, loss, jitter, worst interval and reasons for exclusions. A clean result requires at least 99% sent and received overall, 95% received per full interval, zero packet loss and jitter at most 1 ms. Missing or contradictory evidence and a sender shortfall are inconclusive. A clean ceiling leaves the path limit unknown.
+- The confirmed payload is the lowest request, sender rate or receiver rate across the clean probe and confirmation at that rate. Desktop rounds down `payload × (100 − reserve %) / 105` for the working bitrate. **Headroom** accepts 0 to 90%, default 15%. The extra 5% AV allowance is separate from Ethernet overhead. Changing headroom affects the Desktop recommendation only. Use search if the standard quick probe cannot demonstrate the desired reserve. Budgets below 200 Mbps yield no NVX setting.
+
+### Keep the evidence
+
+**AV reports** holds up to 100 results in memory. Use **Import JSON** for a shared [`pint.av.result/1` report](../../network/av/v1/result.schema.json) up to 256 KiB. Imports are read-only and their origin is unverified. **Save AV JSON** preserves the original report and Flow's 15% reserve. **Copy for IT**, **Save text** and **Export → Export XLSX** include the selected Desktop budget. The workbook adds a separate **AV video path** sheet. Live JSON, text and workbooks include addresses. Save before clearing or quitting.
+
+[PiNT Tap](../tap/README.md) marks listening periods overlapping a local live test, including setup and teardown. Repeat those observations under normal show conditions. Only overlapping snapshots use `pint.desktop.tap/2`. Earlier snapshots remain readable. Simulations produce no overlap label.
 
 ## LAN speed test
 
@@ -37,7 +67,7 @@ To check the client without opening Desktop, use the provisioned Python environm
 python -I -B scripts/check_flow_memory.py
 ```
 
-The script sets the Flow offline hold and rejects audited Python socket, resolver and child process operations. It exercises the 0.4 library in memory, fictional interface metadata, DNS-SD records in a zeroconf cache, headless controls, history and exports. Physical connections, packaged permissions and window rendering need separate checks.
+The script sets the Flow offline hold and rejects audited Python socket, resolver and child process operations. It exercises the 0.4 library in memory, AV v1 fixtures and a simulated peer, fictional interface metadata, DNS-SD records in a zeroconf cache, headless controls, history and exports. Physical connections, packaged permissions and window rendering need separate checks.
 
 ## Import and review
 
@@ -123,6 +153,7 @@ Both workflows run `python scripts/build_iperf.py` before PyInstaller. The Windo
 
 | State | Evidence or outstanding check |
 | --- | --- |
+| AV video path | Offline checks only. Real Desktop pairing, iPerf3 sender and receiver feedback, cancellation latency and physical AV paths still need verification. Earlier live speed tests below used other modes. |
 | Passed locally | Desktop 1.8.0 on macOS 27.3 arm64. Verified the ZIP, strict ad hoc signatures, arm64 architecture, version, schema, engine dependencies and notices. The PowerShell parser test requires Windows. |
 | Passed on Wi-Fi | The extracted Apple Silicon app selected bundled iPerf3 3.22.2 automatically. Quick Test against a separate Flow PC completed both five-second TCP directions with Ethernet still the default route on the same subnet. Both processes bound the Wi-Fi device and address. Per-adapter counters corroborated the path. Desktop reported a verified path and unchanged link for each direction. |
 | Passed locally | The source UI at 1000 × 640 passed keyboard focus and Space activation, double Start, navigation, active banner, cancelled and unchanged picker, Clear Session and window close checks. Rebinding confirmed listener removal. No test target on opening. Earlier beta checks also covered a missing engine, explicit engine selection and 125% scaling. |

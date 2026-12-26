@@ -33,7 +33,8 @@ def evidence_text(area, text, *, reset=False):
             tag = "title"
         elif any(word in line for word in (" changed", " changes   ·", " change   ·", " in A only",
                                            " in B only", "cannot be confirmed", "unavailable", "Cannot compare",
-                                           "Media DSCP", "Missing RTP", "Untagged ports excluded", "local capture drops")):
+                                           "Synthetic AV test", "Media DSCP", "Missing RTP", "Untagged ports excluded",
+                                           "local capture drops")):
             if line.startswith("0 changes"):
                 continue
             tag = "change"

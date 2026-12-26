@@ -11,7 +11,7 @@ from gui.interface_picker import get_iface_display
 from gui.tap_compare import Comparison, evidence_text
 from network import tap_qos, tap_snapshots, tap_streams
 from network.tap_checks import PortScan, StreamCheck, StreamWatch
-from network.tap_incidents import Journal, Track
+from network.tap_incidents import Journal, Track, av_note
 from network.tap_listener import Listener
 from network.tap_state import QUERY_WAIT, Card, report, span
 
@@ -42,6 +42,16 @@ class TapTab:
         self._journal = Journal()
         self._incidents = ()
         self._closing = self._scan = self._media = self._comparison = None
+
+    def av_period(self, active: bool):
+        """Called on the UI thread for live AV tests, including cancellation and teardown."""
+        self._journal.av_period(active, monotonic())
+        if self._listener:
+            self._render()
+
+    def _av_periods(self):
+        track = getattr(self._listener, "track", None)
+        return track.av_periods(monotonic()) if isinstance(track, Track) else ()
 
     def on_show(self):
         """Build the page when it is first opened, so it does not slow down the launch."""
@@ -84,13 +94,31 @@ class TapTab:
         self._timeline = self._evidence(self._pages["Incidents"], "Latest five dropouts   ·   Newest first")
         self._comparison = Comparison(self._pages["Compare"], self._capture, self._redacted, self._clear)
 
+    @staticmethod
+    def _above_table(page, tools=None):
+        # Leave room for a row even when the Flow banner and synthetic test period are visible.
+        results = widgets.scroll_area(page)
+        results.pack(fill="x", pady=8 if tools else 0)
+
+        def fit(_event):
+            space = page.winfo_height() - theme.px(96)
+            if tools:
+                space -= tools.winfo_height() + theme.px(16)
+            height = max(theme.px(38), min(results.winfo_reqheight(), space))
+            results.configure(height=height / results._get_widget_scaling())
+
+        for area in (results, results.master, page):
+            area.bind("<Configure>", fit, add="+")
+        return results
+
     def _build_overview(self, page):
-        self._verdict = self._card(page, size=20)
+        results = self._above_table(page)
+        self._verdict = self._card(results, size=20)
         self._verdict[0].pack(fill="x")
         # The colour of the result, along the edge of its card.
         self._edge = ctk.CTkFrame(self._verdict[0], width=4, corner_radius=2, fg_color=theme.DIVIDER)
         self._edge.place(x=0, rely=0.5, relheight=0.56, anchor="w")
-        row, self._cards = self._card_row(page, "IGMP querier", "Clock leader", "Clock delivery", "Dante devices")
+        row, self._cards = self._card_row(results, "IGMP querier", "Clock leader", "Clock delivery", "Dante devices")
         row.pack(fill="x", pady=10)
         self._device_tree = self._table(page, [
             ("device", "Device", 210), ("address", "Address", 140), ("model", "Model", 270), ("clock", "Clock", 190)],
@@ -114,19 +142,9 @@ class TapTab:
         self._label(tools, 12, theme.FG_DIM, text="Check may join for 10 s of measurement. "
                     "Watch and List only listen.").pack(fill="x", padx=14, pady=(0, 8))
 
-        # Keep a selectable stream row in very short windows. Only the result needs to scroll.
-        results = widgets.scroll_area(page)
-        results.pack(fill="x", pady=8)
+        results = self._above_table(page, tools)
         self._found = self._card(results, size=17)
         self._found[0].pack(fill="x")
-
-        def fit(_event):
-            space = page.winfo_height() - tools.winfo_height() - theme.px(112)
-            height = max(theme.px(52), min(results.winfo_reqheight(), space))
-            results.configure(height=height / results._get_widget_scaling())
-
-        for area in (results, results.master, page):
-            area.bind("<Configure>", fit, add="+")
         self._share = widgets.SignalLine(self._found[0], 1, theme.PANEL)
         self._share.pack(fill="x", padx=18, pady=(0, 8))
         self._facts = ctk.CTkFrame(self._found[0], fg_color="transparent", corner_radius=0)
@@ -195,6 +213,8 @@ class TapTab:
                  "No Sync messages recorded. Start listening to check the clocks.")):
             if items:
                 heading = f"{self._adapter(worker)}   ·   Seconds from {origin}"
+                if worker is self._listener and (periods := self._av_periods()):
+                    heading += "\n" + av_note(periods)
                 evidence_text(area, "\n".join([heading, *tap_qos.lines(items)]).rstrip())
             else:
                 evidence_text(area, empty)
@@ -345,7 +365,7 @@ class TapTab:
         if self.checking:
             return
         if self._state.flow_busy:
-            self._refuse("Wait for PiNT Flow", "A speed test fills the link, so a stream would look worse than it is.")
+            self._refuse("Wait for PiNT Flow", "Finish or stop the Flow session before checking, watching or listing streams.")
             return
         self._check, self._refused = check, None
         if isinstance(check, PortScan):
@@ -380,6 +400,8 @@ class TapTab:
         parts = [item.text(brief=True) for item in self._journal.incidents(monotonic())[:1]]
         if view or finding:
             now = datetime.now()
+            if periods := self._av_periods():
+                parts.append(av_note(periods))
             notes = tap_streams.report(self._streams(view), finding)
             for worker in (self._listener, self._scan, self._media):
                 track = getattr(worker, "track", None)
@@ -437,7 +459,7 @@ class TapTab:
             self.stop_workers(wait=0)
             if getattr(self._check, "closing", False) is True:
                 self._closing = self._check
-            self._journal, self._incidents = Journal(), ()
+            self._journal, self._incidents = Journal(av_active=self._journal.av_active), ()
             self._scan = self._media = None
             self._listener = self._check = self._flows = self._refused = None
             self._vlan.delete(0, "end")
@@ -587,6 +609,16 @@ class TapTab:
                 text = "Passive watch running. Stop on Streams."
             elif not view:
                 text = "Stream measurement running. Stop on Streams."
+        if periods := self._av_periods():
+            first, last = periods[-1]
+            end = "now" if self._journal.av_active and listening else f"+{last:.1f} s"
+            latest = " (latest)" if len(periods) > 1 else ""
+            if view and not message and not self.checking and colour != theme.WARNING:
+                state = "Listening" if listening else "Stopped"
+                text = f"{state}   {self._adapter(self._listener)}   {span(view.elapsed)}"
+            text = f"Synthetic AV test{latest} +{first:.1f} s to {end}\n{text}"
+            if colour != theme.ERROR:
+                colour = theme.WARNING
         self._put(self._status, text, colour)
 
     @staticmethod

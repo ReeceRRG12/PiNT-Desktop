@@ -15,13 +15,14 @@ import customtkinter as ctk
 from gui import native, theme as t, widgets
 from network import flow_client, flow_discovery, flow_source
 from network import flow_engine as engine, flow_exchange as exchange, flow_path as path
+from network.flow_av_records import AVRecord
 from network.flow_jobs import WINDOWS_UDP_NOTE, Job, Plan, prepare
 from network.flow_native import save_native
 
 _OS = "Use OS route"
 _UNAVAILABLE = "Unavailable"
 _DIRECTIONS = {"Quick Test": "sequential", "Upload only": "upload", "Download only": "download"}
-_VIEWS = {"Native": "Speed test", "Results": "Results",
+_VIEWS = {"Native": "Speed test", "AV": "AV video path", "Results": "Results",
           "Client": "iPerf3 client", "Server": "iPerf3 server"}
 
 
@@ -113,11 +114,15 @@ def _rate_cards(parent):
 
 
 class FlowTab:
-    def __init__(self, parent, root, state, indicator, other_active, workbook, *, tap_checking):
+    def __init__(self, parent, root, state, indicator, other_active, workbook, *, tap_checking,
+                 av_period=lambda active: None):
         self.root, self.state, self.session = root, state, state.session
         self._parent = parent
         self._indicator, self._other_active, self._workbook = indicator, other_active, workbook
         self._tap_checking = tap_checking
+        self._av_period = av_period
+        self._av = None
+        self._av_live = False
         self._events, self._generation = Queue(maxsize=256), 0
         self._epoch = self.session.generation
         self._endpoint = str(uuid4())
@@ -150,7 +155,7 @@ class FlowTab:
         panel.pack(fill="both", expand=True, padx=(t.EDGE, t.EDGE - widgets.BAR))
         self._tabs = widgets.Tabs(panel, _VIEWS, self._visit, maximum=1)
         self._tabs.pack(fill="x", padx=(0, widgets.BAR), pady=(0, 10))
-        self._tabs["Client"].pack_configure(padx=(18, 6))
+        self._tabs["Client"].pack_configure(padx=(8, 6))
         self._progress = self._tabs.line
         self._engine_label = ctk.CTkLabel(self._tabs.row, text="Memory only", text_color=t.FG_HINT,
                                           font=t.font(12), height=20)
@@ -382,6 +387,12 @@ class FlowTab:
         else:
             self._say(problem or "Simulation only. No network traffic.", t.WARNING if problem else t.FG_DIM)
 
+    def _av_panel(self):
+        if self._av is None:
+            from gui.flow_av import AVPanel
+            self._av = AVPanel(self, self._pages["AV"])
+        return self._av
+
     def _visit(self, name):
         """Only an explicit visit to an iPerf3 page may look for the executable."""
         if self._closing or self.state.flow_busy or self._pending or self._review:
@@ -389,11 +400,16 @@ class FlowTab:
         if name in ("Client", "Server") and engine.offline():
             self._say(engine.OFFLINE_NOTICE, t.WARNING)
             return
+        if self._view == "AV" and self._av and self._av.panel is not self._av.result:
+            self._av.reset()
         self._native_job = None
         if name != "Native":
             self._close_setup()
         if name == "Native":
             self._review_native()
+        elif name == "AV":
+            self._av_panel()
+            self._say("Review your AV plan or import a shared report.")
         elif name in ("Client", "Server"):
             self._refresh_sources()
             self._say("Use only an authorised iPerf3 endpoint.")
@@ -427,7 +443,10 @@ class FlowTab:
             enabled = stock if name in ("Server", "Client") else idle
             tab.configure(state="normal" if enabled else "disabled")
         label = ("" if self._native_live else "Offline") if native else (
-            "" if self._view == "Results" else self._stock_label)
+            "" if self._view in ("Results", "AV") else self._stock_label)
+        if self._view == "AV" and self._av:
+            self._av.controls(idle)
+            start = idle
         self._engine_label.configure(text=label)
         if self._view == "Results" or busy:
             self._start.pack_forget()
@@ -462,6 +481,9 @@ class FlowTab:
             if self._setup:
                 action = self._setup.action
                 enabled = enabled and bool(self._setup.host.get())
+        elif self._view == "AV" and self._av:
+            action, allowed = self._av.action()
+            enabled = enabled and allowed
         self._start.configure(text=action, state="normal" if enabled else "disabled")
 
     def on_show(self):
@@ -477,6 +499,8 @@ class FlowTab:
             self._other.configure(text=self._scan_warning())
 
     def on_hide(self):
+        if self._av and self._view == "AV" and not self.state.flow_busy:
+            self._av.reset()
         if self._pending == "discovery":
             self._cancel_search.set()
 
@@ -524,8 +548,11 @@ class FlowTab:
                 event, value = "error", str(exc)[:320] or "Flow operation failed."
             self._events.put((generation, event, value))
 
-        self._worker = Thread(target=worker, daemon=True)
-        self._worker.start()
+        self._worker = Thread(target=worker, daemon=kind != "av")
+        try:
+            self._worker.start()
+        except RuntimeError:
+            self._finished("error", "Cannot start the Flow worker.")
 
     def _open_setup(self):
         if self._closing or self._setup or not self._native_live or engine.offline():
@@ -569,6 +596,9 @@ class FlowTab:
     def _begin(self):
         if (self._closing or not self._parent.winfo_ismapped() or self.state.flow_busy or self._pending
                 or self._review or self._view == "Results"):
+            return
+        if self._view == "AV":
+            self._av_panel().begin()
             return
         if self._view == "Native":
             if self._native_live:
@@ -666,7 +696,7 @@ class FlowTab:
             self._review = None
             self._say("Review cancelled. No traffic sent.")
 
-    def _new_job(self, mode, native_job=None):
+    def _new_job(self, mode, native_job=None, *, reviewed=None):
         self._mode, self.state.flow_busy = mode, True
         self._job_epoch = self._epoch
         self._start_time, self._wall = monotonic(), time()
@@ -685,8 +715,53 @@ class FlowTab:
             except Full:
                 pass  # Dropped display samples leave a gap. The final record is independent.
 
-        self._job = Job(self._binary, self.state.selected_iface, self.state.attachment, emit)
+        if mode == "AV":
+            from network.flow_av_job import Job as AVJob
+            self._job = AVJob(self._binary, self.state.selected_iface, emit, reviewed=reviewed)
+        else:
+            self._job = Job(self._binary, self.state.selected_iface, self.state.attachment, emit)
         return self._job
+
+    def _start_av(self, plan):
+        # Recheck after the load review, immediately before taking Flow's busy lock.
+        if (self._closing or self._pending or self.state.flow_busy or self._view != "AV"
+                or self._tap_conflict() or (plan.link and engine.offline())):
+            self._av.edit()
+            return
+        self._seconds_planned = 240
+        self._av_live = plan.link is not None
+        self._av_reserve = plan.reserve
+        job = self._new_job("AV", reviewed=plan.snapshot)
+        if self._av_live:
+            self._av_period(True)
+        self._launch("av", lambda: job.run(plan.settings, approved=True, scenario=plan.scenario,
+                                           link=plan.link, invitation=plan.invitation))
+
+    def _av_finished(self, job, event, value):
+        if self._av_live:
+            self._av_period(False)
+            self._av_live = False
+        self._indicator()
+        self._progress["value"] = 0
+        if self._epoch != self._job_epoch or event == "error":
+            self._av.finished(None)
+            if self._epoch != self._job_epoch:
+                self._say("Session cleared. Unfinished result discarded.")
+            else:
+                self._say(job.reason or value, t.WARNING if job.stop.is_set() else t.ERROR)
+            return
+        document = job.finalise(value)
+        adapter = job.reviewed.name if job.reviewed else ""
+        try:
+            record = AVRecord.measured(document, self._av_reserve, adapter)
+            self.session.add_av(record, self._epoch)
+        except ValueError as exc:
+            self._av.finished(None)
+            self._say(str(exc), t.ERROR)
+            return
+        self._av.finished(document)
+        if document["outcome"] != "completed":
+            self._say(document["reason"], t.WARNING)
 
     def _start_client(self, review):
         # Tap may have started while the iPerf3 addresses were being checked.
@@ -744,6 +819,9 @@ class FlowTab:
             note.configure(text=f"{verified}   ·   {value.seconds:.2f} s" if value.seconds else verified)
         elif not self._job or self._job.stop.is_set():
             return
+        elif event == "av_progress":
+            self._active_status = value
+            self._av.progress.configure(text=value)
         elif event == "direction":
             self._active_status = value.title()
             self._points.clear()
@@ -767,6 +845,9 @@ class FlowTab:
         self._worker = None
         job, self._job = self._job, None
         self.state.flow_busy = False
+        if task == "av":
+            self._av_finished(job, event, value)
+            return
         if task == "discovery":
             if self._setup:
                 self._setup.finish_search(value if event == "done" else None)
@@ -808,6 +889,12 @@ class FlowTab:
                 self._say("Test stopped. Result discarded.")
                 return
             try:
+                if task == "import" and isinstance(value, AVRecord):
+                    self.session.add_av(value, self._epoch)
+                    self._av_panel().show_latest()
+                    self._show("AV")
+                    self._say("Imported AV evidence. No test settings applied.")
+                    return
                 self.session.add_flow(value if task == "import" else [value], self._epoch)
             except ValueError as exc:
                 if task == "native":
@@ -857,7 +944,7 @@ class FlowTab:
                 # On every page, because Port ID details lapse after five seconds without a check.
                 if not engine.offline() and self.state.attachment.active:
                     self.state.attachment.check(path.snapshot(self.state.selected_iface))
-                if self.state.flow_busy and self._mode != "Native":
+                if self.state.flow_busy and self._mode in ("Client", "Server"):
                     self._other.configure(text=self._scan_warning())
             if self.state.flow_busy:
                 elapsed = now - self._start_time
@@ -875,6 +962,8 @@ class FlowTab:
                     timer, total = f"{elapsed:.1f} s elapsed", self._seconds_planned
                 self._progress["value"] = min(elapsed / total, 1)
                 role = "PiNT Flow" if self._mode == "Native" else f"Flow {self._mode.lower()}"
+                if self._mode == "AV":
+                    role = "AV synthetic UDP" if self._av_live else "AV simulation"
                 self.indicator = f"{role}   ·   {self._active_status}   ·   {timer}"
                 self._say(self.indicator, t.ACCENT)
                 self._indicator()
@@ -887,6 +976,8 @@ class FlowTab:
             self._epoch = self.session.generation
             self._dismiss()
             self._stop_active("Session cleared.")
+            if self._av:
+                self._av.reset(clear=True)
             if self._view == "Native" and not self.state.flow_busy:
                 self._review_native()
                 self._controls()
@@ -1036,7 +1127,7 @@ class FlowTab:
         if filename:
             self._job_epoch = self._epoch
             self._say("Validating offline evidence…")
-            self._launch("import", lambda: exchange.load(filename))
+            self._launch("import", lambda: exchange.load(filename, allow_av=True))
 
     def _save(self):
         record = self._selection.get(self._history.get())
@@ -1078,6 +1169,11 @@ class FlowTab:
         self._dismiss()
         self.state.attachment.clear()
         self._stop_active("Adapter changed. Review the path before starting again.")
+        if self._av and not self._av_live:
+            self._av.reset()
+        if self._view == "AV":
+            self._say("Adapter changed. Review the source before starting again.", t.WARNING)
+            return
         # A deferred refresh must not keep Use OS route from the previous adapter.
         self._sources_stale = True
         if self._view == "Native":
@@ -1096,6 +1192,9 @@ class FlowTab:
         self._dismiss()
         self._close_setup()
         self.stop_workers()
+        if self._av_live and not self.state.flow_busy:
+            self._av_period(False)
+            self._av_live = False
 
     def stop_workers(self):
         """Also safe when the Tcl interpreter has already gone away."""
@@ -1106,7 +1205,7 @@ class FlowTab:
         if self._job:
             self._job.cancel("Closing PiNT.")
         self._generation += 1
-        if self._worker and self._pending in ("probe", "client", "server", "native", "discovery"):
+        if self._worker and self._pending in ("probe", "client", "server", "native", "discovery", "av"):
             self._worker.join(timeout=4)
         if not self._worker or not self._worker.is_alive():
             self.state.flow_busy = False

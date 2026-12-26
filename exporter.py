@@ -247,18 +247,24 @@ def export_xlsx(session, filepath):
     _build_port_sheet(wb, session.port_scans)
     _build_ip_sheet(wb, session.ip_snapshots)
     _build_mdns_sheet(wb, session.mdns_scans)
-    if getattr(session, "flow_runs", None):
-        from network.flow_exchange import rows
-        flow = wb.create_sheet("PiNT Flow")
+    def add_sheet(name, data):
+        flow = wb.create_sheet(name)
         flow.sheet_view.showGridLines = False
         _tab_colour(flow, "62D6C7")
-        values = iter(rows(session.flow_runs))
+        values = iter(data)
         _apply_header_row(flow, 1, next(values))
         for index, row in enumerate(values, 2):
             _apply_data_row(flow, index, row)
         _autofit_columns(flow)
         flow.auto_filter.ref = flow.dimensions
         _freeze(flow, "B2")
+
+    if getattr(session, "flow_runs", None):
+        from network.flow_exchange import rows
+        add_sheet("PiNT Flow", rows(session.flow_runs))
+    if getattr(session, "av_runs", None):
+        from network.flow_av_records import rows as av_rows
+        add_sheet("AV video path", av_rows(session.av_runs))
 
     # Cover metadata in the Port Scans sheet
     ws = wb["Port Scans"]

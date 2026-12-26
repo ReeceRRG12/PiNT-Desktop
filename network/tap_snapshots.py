@@ -9,9 +9,11 @@ import re
 
 from network import tap_qos
 from network.flow_records import read_object
+from network.tap_incidents import AV_LIMIT, av_note
 from network.tap_state import CHANGE_WINDOW, CLOCK_WAIT, QUERY_WAIT
 
 SCHEMA = "pint.desktop.tap/1"
+AV_SCHEMA = "pint.desktop.tap/2"
 MAX_FILE = 4 * 1024 * 1024
 _KINDS = {"listen": "Listener", "scan": "Port scan", "check": "Stream check", "watch": "Passive watch"}
 _SAMPLES = ("kind", "started", "seconds", "drops", "queriers", "leaders", "streams", "priorities",
@@ -33,6 +35,7 @@ class Sample:
     loss: tuple = ()       # Index in priorities, missing packets, expected packets
     partial: bool = False
     target: tuple | None = None  # Resolved VLAN, group, port for a single stream
+    av_periods: tuple = ()  # Synthetic AV test windows, seconds from listener start
 
 
 @dataclass(frozen=True)
@@ -62,7 +65,8 @@ def listener_sample(state, now):
         priorities.append(item)
     partial = (state.joined is False or state._queriers.truncated or state._announced.truncated or
                domains.truncated or any(d.leaders.truncated or d.beats.truncated for d in domains.values()))
-    return Sample(*_timing(state.track, now), queriers, leaders, streams, tuple(priorities), tuple(loss), partial)
+    return Sample(*_timing(state.track, now), queriers, leaders, streams, tuple(priorities), tuple(loss), partial,
+                  av_periods=state.track.av_periods(now))
 
 
 def stream_sample(check):
@@ -181,8 +185,8 @@ def _key(item):
     return item.vlan, item.source, item.group, item.port, item.version, item.domain, item.sender
 
 
-def _sample(data):
-    _fields(data, _SAMPLES)
+def _sample(data, av):
+    _fields(data, (*_SAMPLES, "av_periods") if av else _SAMPLES)
     kind = data["kind"]
     _require(isinstance(kind, str) and kind in _KINDS and type(data["partial"]) is bool)
     _text(data["started"], 32)
@@ -192,6 +196,13 @@ def _sample(data):
     if data["drops"] is not None:
         _integer(data["drops"])
     listen = kind == "listen"
+    periods = _rows(data["av_periods"], AV_LIMIT if listen else 0, 2) if av else ()
+    last = 0
+    for start, end in periods:
+        _seconds(start)
+        _seconds(end)
+        _require(last <= start < end <= data["seconds"])
+        last = end
     queries = _rows(data["queriers"], 64 if listen else 0, 2)
     for vlan, source in queries:
         _vlan(vlan)
@@ -229,7 +240,7 @@ def _sample(data):
         _require(all((vlan, group, port) == target for vlan, _, group, port in streams))
         _require(all((p.vlan, p.group, p.port) == target for p in priorities))
     return Sample(kind, data["started"], data["seconds"], data["drops"], queries, leaders,
-                  streams, priorities, loss, data["partial"], target)
+                  streams, priorities, loss, data["partial"], target, periods)
 
 
 def _slot(kind):
@@ -241,12 +252,14 @@ def _decode(raw):
         raise ValueError("PiNT Tap snapshots are limited to 4 MiB.")
     doc = read_object(raw.decode("utf-8-sig"))
     _fields(doc, ("schema", "label", "location", "adapter", "samples"))
-    if doc["schema"] != SCHEMA:
+    if doc["schema"] not in (SCHEMA, AV_SCHEMA):
         raise ValueError("Unsupported PiNT Tap snapshot version.")
     _text(doc["label"], 128)
     _text(doc["location"], 128)
     _text(doc["adapter"], 256)
-    samples = tuple(map(_sample, _array(doc["samples"], 3)))
+    av = doc["schema"] == AV_SCHEMA
+    samples = tuple(_sample(row, av) for row in _array(doc["samples"], 3))
+    _require(av == any(s.av_periods for s in samples))
     _require(samples and len({_slot(s.kind) for s in samples}) == len(samples))
     return Observation(doc["label"], doc["location"], doc["adapter"], samples)
 
@@ -261,12 +274,16 @@ def load(path):
 
 
 def save(path, observation):
+    # Keep ordinary snapshots readable by 2.0.3. Older readers must refuse to drop AV markings.
+    av = any(sample.av_periods for sample in observation.samples)
     samples = []
     for sample in observation.samples:
         row = {name: getattr(sample, name) for name in _SAMPLES}
         row["priorities"] = [{name: getattr(item, name) for name in _PRIORITY} for item in sample.priorities]
+        if av:
+            row["av_periods"] = sample.av_periods
         samples.append(row)
-    data = dict(schema=SCHEMA, label=observation.label, location=observation.location,
+    data = dict(schema=AV_SCHEMA if av else SCHEMA, label=observation.label, location=observation.location,
                 adapter=observation.adapter, samples=samples)
     raw = json.dumps(data, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
     _decode(raw)
@@ -288,6 +305,8 @@ def _coverage(sample, hide=False):
     line = f"{title}   {sample.seconds:g} s   Local capture drops {drops}"
     if sample.partial:
         line += "   Partial coverage"
+    if sample.av_periods:
+        line += "\n  " + av_note(sample.av_periods)
     if sample.kind == "listen":
         line += (f"\n  General queriers {len(sample.queriers)}   Leaders {len(sample.leaders)}   "
                  f"Announcements {len(sample.streams)}   Sync sources {len(sample.priorities)}")
@@ -448,6 +467,9 @@ def compare(before, after, match_untagged=False):
            for side, item in (("A", before), ("B", after))]
     out.extend(["", "Imported evidence and clock alignment are unverified. A missing observation cannot prove absence.",
                 "Loss rates count sequence gaps. These alone cannot establish network loss."])
+    for side, obs in (("A", before), ("B", after)):
+        if any(sample.av_periods for sample in obs.samples):
+            out.append(f"Synthetic AV test during {side}. See listener coverage below. Repeat under normal show conditions.")
     if any(_untagged(s) for s in (*before.samples, *after.samples)):
         out.append("Untagged ports matched manually for this comparison. VLAN identity remains unknown."
                    if match_untagged else "Untagged ports excluded. Match them manually to compare.")

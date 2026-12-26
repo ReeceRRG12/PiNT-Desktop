@@ -1,6 +1,6 @@
 # PiNT Tap
 
-Field guide for **PiNT Desktop 2.0.3**. Open **PiNT Tap** under **Speed & AV** in the sidebar.
+Field guide for **PiNT Desktop 2.0.4**. Open **PiNT Tap** under **Speed & AV** in the sidebar.
 
 PiNT Tap listens at one switch port on a Dante or AES67 network and helps an engineer answer these questions.
 
@@ -102,7 +102,11 @@ The card covers the last five minutes. The bars on **Clocks** go back up to ten 
 - Leave **Port** blank to follow the busiest port in the initial sample. Traffic on another port cannot hide an interruption at the beginning or end of the check.
 - Leave **VLAN** blank to listen across VLANs. If more than one matches, PiNT asks you to choose. Enter **Untagged** or **0** for untagged traffic, or **1** to **4094** for a particular tag. Tagged checks only listen. They cannot ask a switch to forward traffic on that VLAN.
 - PiNT listens for one second, then waits up to five more seconds if necessary. It sends no join or leave if it sees traffic for the group during that first second, even on another port.
-- Finish or stop a PiNT Flow speed test or iPerf3 session before checking, watching or listing streams. The same rule applies if Tap starts first. **Start listening** remains available.
+- Finish or stop a PiNT Flow speed test, AV video path test or iPerf3 session before checking, watching or listing streams. The same rule applies if Tap starts first. **Start listening** remains available.
+
+**Synthetic AV test** marks the part of a listening session that overlapped a local live AV test, including setup and teardown. The test may have sent traffic during that period. Repeat the observation under normal show conditions before drawing conclusions. Offline simulations add no such label.
+
+The footer shows the most recent overlap. **Priority**, **Copy for IT**, **Compare** and redacted text retain up to 64 periods per listener, timed from the start of listening. Incident windows use times relative to the dropout mark. Earlier Tap snapshots remain readable. Only snapshots with overlapping tests use `pint.desktop.tap/2`, which requires Desktop 2.0.4 or later.
 
 | Result | What PiNT saw | What to check |
 | --- | --- | --- |

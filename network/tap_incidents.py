@@ -7,6 +7,7 @@ from threading import Lock
 from typing import NamedTuple
 
 WINDOW = 10
+AV_LIMIT = 64
 _NAMES = {"listen": "Clock and IGMP listener", "scan": "Stream list only",
           "check": "Stream check", "watch": "Passive watch"}
 # Only fixed phrases, relative times and numeric counts may go into a shared incident.
@@ -19,6 +20,14 @@ _SAFE = {"leader": "Clock leader activity", "quiet": "Clock leader went quiet",
          "unknown": "Drop counter unavailable", "first": "First media packet",
          "limited": "Evidence incomplete", "join": "Listener join failed",
          "stop": "Capture ended unexpectedly", "clock": "First Sync seen"}
+
+
+def av_note(periods, origin="listener start"):
+    if not periods:
+        return ""
+    spans = ", ".join(f"{a:+.3f} to {b:+.3f} s" for a, b in periods)
+    limit = f" (latest {AV_LIMIT} per listener)" if len(periods) >= AV_LIMIT else ""
+    return f"Synthetic AV test{limit}   {spans} from {origin}. Repeat under normal show conditions."
 
 
 class Event(NamedTuple):
@@ -45,6 +54,20 @@ class Track:
         self.trimmed = None
         self.observations = deque(maxlen=120)
         self.last_observation = None
+        self._av = deque(maxlen=AV_LIMIT)
+
+    def _overlaps(self, left, right):
+        # Under the journal lock. Clip the test window to the actual listener coverage.
+        if self.ended is not None:
+            right = min(right, self.ended)
+        for start, end in self._av:
+            a, b = max(left, start), min(right, end) if end is not None else right
+            if a < b:
+                yield a, b
+
+    def av_periods(self, now):
+        with self.journal.lock:
+            return tuple((a - self.started, b - self.started) for a, b in self._overlaps(self.started, now))
 
     def observed(self, now, numbered):
         # One sample per quarter second suffices to show whether packets were visible.
@@ -105,10 +128,13 @@ class Incident:
     coverage: tuple
     events: tuple
     excluded: bool
+    av_periods: tuple = ()
 
     def text(self, *, brief=False, redacted=False):
         title = "Marked dropout" if redacted else f"Dropout marked at {self.stamp}"
         lines = [f"{title}   ·   10 s before and after"]
+        if self.av_periods:
+            lines.append(av_note(self.av_periods, "dropout mark"))
         if self.remaining:
             lines.append(f"Post-mark window still open for {self.remaining:.1f} s.")
         kinds = {event.kind for _, event in self.events}
@@ -172,16 +198,32 @@ class Incident:
 class Journal:
     """One per adapter selection. Freeze completed windows independently of later checks."""
 
-    def __init__(self):
+    def __init__(self, *, av_active=False):
+        self.av_active = av_active
         self.lock = Lock()
         self._tracks = []
         self._marks = deque(maxlen=5)
+
+    def av_period(self, active, now):
+        """Bracket a live AV session, even when listening starts or stops part way through it."""
+        with self.lock:
+            if active == self.av_active:
+                return
+            self.av_active = active
+            for track in self._tracks:
+                if track.kind == "listen" and track.ended is None:
+                    if active:
+                        track._av.append((max(track.started, now), None))
+                    else:
+                        track._av[-1] = (track._av[-1][0], now)
 
     def begin(self, kind, link, now, counter, target=""):
         track = Track(self, kind, link, now, counter, target)
         with self.lock:
             if len(self._tracks) >= 16:
                 self._tracks.remove(next((t for t in self._tracks if t.ended is not None), self._tracks[0]))
+            if self.av_active and kind == "listen":
+                track._av.append((now, None))
             self._tracks.append(track)
         return track
 
@@ -199,7 +241,7 @@ class Journal:
         if frozen:
             return frozen
         left, right = at - WINDOW, min(now, at + WINDOW)
-        coverage, events, excluded = [], [], False
+        coverage, events, periods, excluded = [], [], [], False
         for track in self._tracks:
             first = max(track.started, left)
             last = min(track.ended if track.ended is not None else now, right)
@@ -210,6 +252,7 @@ class Journal:
             if track.link != link:
                 excluded = True
                 continue
+            periods.extend((a - at, b - at) for a, b in track._overlaps(first, last))
             samples = [numbered for when, numbered in track.observations if left <= when <= right]
             seen = track.kind == "scan" or bool(samples)
             coverage.append((track.kind, first - at, last - at, track.target, track.drops is not None,
@@ -223,7 +266,7 @@ class Journal:
                                          row[1].kind != "drops", abs(row[1].at)))
             events = sorted(events[:255], key=lambda row: row[1].at)
             events.insert(0, (events[0][0], Event(events[0][1].at, "limited", "Some events omitted", 0)))
-        result = Incident(stamp, at + WINDOW - right, tuple(coverage), tuple(events), excluded)
+        result = Incident(stamp, at + WINDOW - right, tuple(coverage), tuple(events), excluded, tuple(periods))
         if not result.remaining:
             marker[3] = result
         return result

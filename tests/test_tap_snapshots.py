@@ -101,6 +101,20 @@ class SnapshotFiles(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "4 MiB"):
                 load(self.path)
 
+    def test_only_affected_snapshots_require_the_extended_format(self):
+        original = json.loads(self.path.read_text())
+        self.assertEqual(original["schema"], "pint.desktop.tap/1")
+        self.assertNotIn("av_periods", original["samples"][0])
+        overlap = observation(replace(listener(), av_periods=((0, 5), (25, 38))), media())
+        save(self.path, overlap)
+        self.assertEqual(json.loads(self.path.read_text())["schema"], "pint.desktop.tap/2")
+        self.assertEqual(load(self.path), overlap)
+        for sample, periods in ((media(), ((0, 5),)), (listener(), ((-1, 2),)), (listener(), ((0, 136),)),
+                                (listener(), ((1, 3), (2, 4))), (listener(), ((1, True),))):
+            with self.subTest(periods=periods), self.assertRaises(ValueError):
+                save(self.path, observation(replace(sample, av_periods=periods)))
+        self.assertEqual(load(self.path), overlap)
+
     def test_invalid_export_does_not_replace_existing_file(self):
         with self.assertRaises(ValueError):
             save(self.path, observation(media(), replace(media(), kind="watch")))

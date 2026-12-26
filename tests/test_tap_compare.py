@@ -33,7 +33,7 @@ class ComparisonActions(PageTest):
         panel.output, panel.match = Widget(), Widget()
         panel.label, panel.location = Widget("Soundcheck"), Widget("Stage left")
 
-    def listen(self):
+    def listen(self, running=False):
         listener = self.tab._listener = Listener("en7")
         listener.link = self.link
         listener.track = self.tab._journal.begin("listen", self.link, 0, 0)
@@ -42,8 +42,9 @@ class ComparisonActions(PageTest):
             state.add(parse(frame), 1)
         for n in range(40):
             state.add(parse(sync(BOX, A1, number=n)), n / 4, n / 4)
-        with patch("network.tap_listener.monotonic", return_value=10):
-            listener.stop()
+        if not running:
+            with patch("network.tap_listener.monotonic", return_value=10):
+                listener.stop()
         return listener
 
     def check(self, remark=False):
@@ -72,6 +73,44 @@ class ComparisonActions(PageTest):
         self.assertEqual(media.priorities[0].runs[1], (3, 5, 0, 40))
         self.panel.open("b")
         self.assertEqual(self.panel.a, self.panel.b)
+
+    def test_live_av_labels_survive_stop_copy_export_and_import(self):
+        listener = self.listen(running=True)
+        with patch("gui.tap_tab.monotonic", return_value=10) as clock, patch(
+                "network.tap_listener.monotonic", clock):
+            self.tab.av_period(True)
+            clock.return_value = 12
+            self.tab._show("Priority")
+            self.assertIn("Synthetic AV test +10.0 s to now", self.shown()[1])
+            self.assertIn("+10.000 to +12.000 s", self.tab._sync_marks.text)
+            self.tab._mark()
+            clock.return_value = 14
+            self.tab.av_period(False)
+            self.assertIn("-2.000 to +2.000 s from dropout mark", self.tab._timeline.text)
+            clock.return_value = 23
+            listener.stop()
+            self.tab._copy()
+            ticket = self.root.clipboard_append.call_args.args[0]
+            self.assertIn("+10.000 to +14.000 s from listener start", ticket)
+            self.assertIn("-2.000 to +2.000 s from dropout mark", ticket)
+            self.panel.save()
+            loaded = tap_snapshots.load(self.path)
+            self.assertEqual(loaded.samples[0].av_periods, ((10, 14),))
+            self.assertIn("Synthetic AV test", self.panel.output.text)
+            self.panel.open("b")
+            self.assertIn("Synthetic AV test during B", self.panel.output.text)
+            self.panel.export()
+            text = self.path.read_text()
+            self.assertIn("+10.000 to +14.000 s from listener start", text)
+            self.assertNotIn(listener.track.utc, text)
+            self.assertNotIn(self.link.address, text)
+
+    def test_frozen_listener_never_picks_up_later_av_tests(self):
+        listener = self.listen()
+        self.tab.av_period(True)
+        self.tab.av_period(False)
+        self.assertFalse(listener.sample().av_periods)
+        self.assertNotIn("Synthetic AV test", self.shown()[1])
 
     def test_manual_match_resets_and_invalid_file_does_not_replace_pair(self):
         self.check()

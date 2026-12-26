@@ -2,9 +2,10 @@
 
 from dataclasses import replace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from network.tap_checks import StreamCheck, StreamWatch
+from gui.flow_tab import FlowTab
+from network.tap_checks import PortScan, StreamCheck, StreamWatch
 from network.tap_incidents import Journal
 from network.tap_state import TapState
 from network.tap_streams import Meter
@@ -56,6 +57,28 @@ class IncidentTests(unittest.TestCase):
         self.assertIn("1.4 s between packets", result.text())
         self.assertIn("Next check", result.text(brief=True))
         self.assertTrue(all(-10 <= stamp <= 10 for stamp, kind in events))
+
+    def test_av_windows_clip_to_the_listener_and_each_dropout(self):
+        journal = Journal()
+        journal.av_period(True, 4)
+        listener = journal.begin("listen", self.link, 12, None)
+        journal.mark(15, self.link)
+        self.assertEqual(journal.incidents(16)[0].av_periods, ((-3, 1),))
+        journal.av_period(False, 18)
+        journal.av_period(False, 19)
+        journal.av_period(True, 22)
+        journal.av_period(True, 23)
+        listener.finish(28)
+        journal.av_period(False, 35)
+        self.assertEqual(listener.av_periods(50), ((0, 6), (10, 16)))
+        result, = journal.incidents(36)
+        self.assertEqual(result.av_periods, ((-3, 3), (7, 10)))
+        for text in (result.text(), result.text(brief=True), result.text(redacted=True)):
+            self.assertIn("Synthetic AV test", text)
+            self.assertIn("-3.000 to +3.000 s, +7.000 to +10.000 s from dropout mark", text)
+        journal.mark(40, self.link)
+        self.assertNotIn("Synthetic AV test", journal.incidents(46)[0].text())
+        self.assertFalse(journal.begin("listen", self.link, 46, 0).av_periods(70))
 
     def test_one_link_only_and_missing_coverage(self):
         journal = Journal()
@@ -167,6 +190,28 @@ class IncidentUiTests(PageTest):
         self.assertIn("No evidence", self.root.clipboard_append.call_args.args[0])
         self.tab.on_interface_changed()
         self.assertFalse(self.tab._incidents)
+
+    def test_live_av_and_stream_operations_exclude_each_other_in_both_orders(self):
+        flow = FlowTab.__new__(FlowTab)
+        flow._tap_checking, flow._say = lambda: self.tab.checking, Mock()
+        self.tab._address.text = "239.69.1.20"
+        for cls, action in ((StreamCheck, self.tab._check_stream), (StreamWatch, self.tab._watch_stream),
+                            (PortScan, self.tab._scan_port)):
+            with self.subTest(worker=cls.__name__), patch.object(cls, "start") as start:
+                self.state.flow_busy = True
+                self.tab.av_period(True)
+                action()
+                start.assert_not_called()
+                self.assertEqual(self.tab._found[1].cget("text"), "Wait for PiNT Flow")
+                self.tab.av_period(False)
+                self.state.flow_busy = False
+                action()
+                start.assert_called_once()
+                self.assertTrue(flow._tap_conflict())
+                with patch.object(cls, "closing", True):
+                    self.tab._stop_check()
+                    self.assertTrue(flow._tap_conflict())
+                self.assertFalse(flow._tap_conflict())
 
     def test_passive_watch_uses_same_guards_and_stop(self):
         self.tab._address.text = "232.1.1.2"

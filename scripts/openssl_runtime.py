@@ -22,13 +22,20 @@ def configure_openssl():
         import cryptography
         from cryptography.hazmat.backends.openssl.backend import backend
         from cryptography.hazmat.bindings._rust import openssl
-        from network import flow_client
+        from pathlib import Path
+        from network import av, flow_av_report, flow_client
         from flow.transport import _identity
 
         client = ssl.create_default_context()
         client.load_verify_locations(cafile=certifi.where())
         server, _ = _identity()
+        # Check the frozen AV data files and JSON validator without starting a peer.
+        example = Path(av.__file__).parent / "v1" / "examples" / "edge-result.json"
+        saved = flow_av_report.loads(example.read_bytes())
+        replay = av.simulate(av.example_settings("edge"), "edge", approved=True)
         report = {
+            "av": saved == replay == flow_av_report.loads(json.dumps(replay).encode())
+                  and saved["highest_clean_mbps"] == 600 and saved["recommended_mbps"] == 485,
             "python": sys.version.split()[0],
             "ssl": ssl.OPENSSL_VERSION,
             "cryptography": cryptography.__version__,

@@ -8,7 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-SUITES = ("client", "source", "discovery", "offline", "ui", "native", "records", "session", "group")
+SUITES = ("av_job", "av_report", "av_ui", "client", "source", "discovery", "offline",
+          "ui", "native", "records", "session", "group")
 
 
 def main():

@@ -16,7 +16,7 @@ class PackagedTLSTests(unittest.TestCase):
     def setUp(self):
         self.today = date(2026, 12, 26)
         self.report = dict(ssl="OpenSSL 3.5.10 1 Dec 2026", backend="OpenSSL 3.5.10 1 Dec 2026",
-                           legacy=False, certificates=True, flow=True)
+                           legacy=False, certificates=True, flow=True, av=True)
 
     def test_current_and_newer_lts_patches(self):
         check_tls.validate(self.report, self.today)
@@ -36,7 +36,7 @@ class PackagedTLSTests(unittest.TestCase):
                 check_tls.validate(incomplete, self.today)
 
     def test_requires_certificates_flow_and_legacy_off(self):
-        for field in ("certificates", "flow", "legacy"):
+        for field in ("certificates", "flow", "legacy", "av"):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
                 check_tls.validate(dict(self.report, **{field: not self.report[field]}), self.today)
 

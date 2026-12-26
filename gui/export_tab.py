@@ -88,6 +88,12 @@ class ExportTab:
             summary = f"{origin} · {run.status} · {run.target or run.id[:8]}"
             self._tree.insert("", "end", values=(_local(run.started), "PiNT Flow", summary))
 
+        for record in session.av_runs:
+            doc = record.document
+            stamp = doc.get("measurement", {}).get("started_utc", "")
+            summary = f"{record.origin} · {doc['outcome']} · {doc['direction'].replace('_to_', ' → ')}"
+            self._tree.insert("", "end", values=(_local(stamp), "AV video path", summary))
+
         total = session.total_entries()
         if total == 0:
             self._status.configure(text="No results in this session yet", text_color=theme.FG_DIM)
@@ -103,6 +109,9 @@ class ExportTab:
             if session.mdns_scans:
                 n = len(session.mdns_scans)
                 parts.append(f"{n} mDNS scan{'s' if n != 1 else ''}")
+            if session.av_runs:
+                n = len(session.av_runs)
+                parts.append(f"{n} AV report{'s' if n != 1 else ''}")
             if session.flow_runs:
                 n = len(session.flow_runs)
                 parts.append(f"{n} Flow record{'s' if n != 1 else ''}")

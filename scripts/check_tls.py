@@ -27,9 +27,9 @@ def validate(report, today):
         parts = tuple(map(int, match.groups()))
         if parts[:2] != MINIMUM[:2] or parts < MINIMUM:
             raise ValueError(f"Unapproved {name} version: {version}")
-    for name, expected in (("legacy", False), ("certificates", True), ("flow", True)):
+    for name, expected in (("legacy", False), ("certificates", True), ("flow", True), ("av", True)):
         if report.get(name) is not expected:
-            raise ValueError(f"Packaged TLS check failed: {name}")
+            raise ValueError(f"Packaged check failed: {name}")
 
 
 def check(program):

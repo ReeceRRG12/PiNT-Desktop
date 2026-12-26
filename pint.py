@@ -145,7 +145,8 @@ class PiNTApp:
             _panel("flow"), self.root, self._state, self._flow_status,
             lambda: self._tap_tab.busy or any(
                 btn.cget("state") == "disabled" for btn in other_tools),
-            lambda: self._navigate("export"), tap_checking=lambda: self._tap_tab.checking)
+            lambda: self._navigate("export"), tap_checking=lambda: self._tap_tab.checking,
+            av_period=self._tap_tab.av_period)
         self._export_tab = ExportTab(_panel("export"), self.root, self._state)
         SettingsTab(_panel("settings"), self.root, self._state)
         self._build_about_panel(_panel("about"))
@@ -236,8 +237,8 @@ class PiNTApp:
         self._flow_tab.show_active()
 
     def _close(self):
-        self._tap_tab.shutdown()
         self._flow_tab.shutdown()
+        self._tap_tab.shutdown()
         self.root.destroy()
 
     def _change_interface(self):
@@ -290,5 +291,11 @@ if __name__ == "__main__":
     try:
         root.mainloop()
     finally:
-        app._tap_tab.stop_workers()
         app._flow_tab.stop_workers()
+        app._tap_tab.stop_workers()
+
+    # Release the UI graph while Tk and Python are both still available. On Tk 9
+    # late font destructors can otherwise call Tcl during interpreter shutdown.
+    import gc
+    del app, root
+    gc.collect()

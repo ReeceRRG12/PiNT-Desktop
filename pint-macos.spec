@@ -12,6 +12,7 @@ a = Analysis(
            ('build/engine/IPERF3-LICENSE.txt', 'engine'),
            ('network/flow_contract/run-v1.schema.json', 'network/flow_contract'),
            ('network/flow_contract/LICENSE', 'network/flow_contract'),
+           *collect_data_files('network.av'),
            *copy_metadata('pint-flow'),
            *copy_metadata('zeroconf'), *copy_metadata('ifaddr'),
            *collect_data_files('customtkinter')],
@@ -34,9 +35,9 @@ app = BUNDLE(
     coll, name='PiNT.app', icon='logo.png', bundle_identifier='com.pinetworktools.pint',
     info_plist={
         'CFBundleDisplayName': 'PiNT',
-        'CFBundleShortVersionString': '2.0.3',
-        'CFBundleVersion': '2.0.3',
-        'CFBundleGetInfoString': 'PiNT Desktop 2.0.3',
+        'CFBundleShortVersionString': '2.0.4',
+        'CFBundleVersion': '2.0.4',
+        'CFBundleGetInfoString': 'PiNT Desktop 2.0.4',
         'NSBonjourServices': ['_pint-flow._tcp'],
         'NSHighResolutionCapable': True,
         'NSLocalNetworkUsageDescription':

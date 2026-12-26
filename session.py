@@ -12,6 +12,7 @@ class SessionManager:
         self.ip_snapshots = []  # IP Info results
         self.mdns_scans  = []   # mDNS results
         self.flow_runs = []
+        self.av_runs = []
         self.generation = 0
         self._native_bytes = 0
         self._listeners  = []   # UI callbacks to notify on change
@@ -111,11 +112,21 @@ class SessionManager:
         self._notify()
         return True
 
+    def add_av(self, record, generation):
+        from network.flow_exchange import MAX_RUNS
+        if generation != self.generation:
+            return False
+        if len(self.av_runs) >= MAX_RUNS:
+            raise ValueError("AV history full. Export and clear the session first.")
+        self.av_runs.append(record)
+        self._notify()
+        return True
+
     # ── Queries ───────────────────────────────────────────────
 
     def total_entries(self):
         return (len(self.port_scans) + len(self.ip_snapshots) + len(self.mdns_scans)
-                + len(self.flow_runs))
+                + len(self.flow_runs) + len(self.av_runs))
 
     def has_data(self):
         return self.total_entries() > 0
@@ -123,6 +134,7 @@ class SessionManager:
     def clear(self):
         self.generation += 1
         self.flow_runs.clear()
+        self.av_runs.clear()
         self._native_bytes = 0
         self.port_scans.clear()
         self.ip_snapshots.clear()
