@@ -123,6 +123,15 @@ class MdnsTests(unittest.TestCase):
             mdns_scanner.scan_mdns(results.extend, timeout=1, iface="test-adapter")
         return results
 
+    def test_printer_subtype_and_service_name_agree_in_either_order(self):
+        packets = [IP(src="192.0.2.7", dst="224.0.0.251") / UDP(sport=5353, dport=5353) / DNS(
+            qr=1, an=[DNSRR(rrname=name, type="PTR", ttl=120, rdata=self.INSTANCE)])
+            for name in ("_universal._SUB._ipp._tcp.local.", "_ipp._tcp.local.")]
+        for order in (packets, packets[::-1], packets[:1]):
+            device, = self.scan_packets([IP(bytes(packet)) for packet in order])
+            self.assertEqual((device["friendly"], device["type"], device["simple"]),
+                             ("Office Printer", "_ipp._tcp", True))
+
     def test_proxy_source_is_replaced_by_srv_target_address(self):
         packet = IP(src="192.168.1.1") / UDP(sport=5353, dport=5353) / DNS(
             qr=1, an=[DNSRR(rrname="_ipp._tcp.local.", type="PTR", rdata=self.INSTANCE)],

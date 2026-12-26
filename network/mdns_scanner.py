@@ -166,6 +166,10 @@ def scan_mdns(callback, timeout=30, iface=None, error_callback=None, warning_cal
                                if isinstance(rr.rdata, bytes) else str(rr.rdata))
                         rrname = (rr.rrname.decode("utf-8", errors="ignore")
                                   if isinstance(rr.rrname, bytes) else str(rr.rrname))
+                        # A DNS-SD subtype points to the same instance as its base service.
+                        owner = re.sub(r"^[^.]+\._sub\.", "", rrname, flags=re.IGNORECASE)
+                        if raw.rstrip(".").casefold().endswith("." + owner.rstrip(".").casefold()):
+                            rrname = owner
                         service_type = clean_service_type(rrname).casefold()
                         if service_type in ALWAYS_HIDDEN_SERVICE_TYPES:
                             continue
