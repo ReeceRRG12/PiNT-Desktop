@@ -6,7 +6,7 @@ measurement executable and its runtime carry their own notices.
 
 ## OpenSSL
 
-Desktop 2.0.4 packages [OpenSSL 3.5.10](https://github.com/openssl/openssl/releases/tag/openssl-3.5.10)
+Desktop 2.0.5 packages [OpenSSL 3.5.10](https://github.com/openssl/openssl/releases/tag/openssl-3.5.10)
 with Python and also links it statically into cryptography 50.0.2 for PiNT Flow.
 Copyright The OpenSSL Project Authors. See the [Apache 2.0 licence](OPENSSL-LICENSE.txt)
 included with the app. The release build uses unmodified OpenSSL source and disables
@@ -14,12 +14,19 @@ its optional legacy provider for cryptography.
 
 ## Native Flow library
 
-The [PiNT Flow 0.4 library](https://github.com/ReeceRRG12/PiNT-Flow/tree/v0.4) supplies the native IP test and in-memory simulation. Its [MIT licence](network/flow_contract/LICENSE) is included with the application. Desktop uses the base Python package without its optional Qt interface.
+The [PiNT Flow 0.6.7 library](https://github.com/ReeceRRG12/PiNT-Flow/tree/v0.6.7)
+supplies the native IP test and in-memory simulation. Desktop includes the
+[MIT licence](network/flow_contract/LICENSE) and uses the base Python package
+without its optional Qt interface.
+
+- Source commit `034648deb983f5fc96bbbb8d176993092e329c86` (tag `v0.6.7`)
+- Wheel [`pint_flow-0.6.7-py3-none-any.whl`](vendor/pint_flow-0.6.7-py3-none-any.whl)
+- SHA-256 `0855d567ab301abd8403a704d256c9cfafcd3031fa0e491560a2e05e44a47723`
 
 Desktop includes the [AV v1 kit](network/av/v1/README.md), scoring, parser and paired
 client adapted from [PiNT Flow 0.6.7](https://github.com/ReeceRRG12/PiNT-Flow/tree/034648d/flow/av)
 under its [MIT licence](network/av/LICENSE). Desktop uses its own process owner,
-the pinned 0.4 plan and address helpers, and the AV-specific invitation transport.
+the bundled Flow library’s plan and address helpers, and the AV-specific invitation transport.
 
 Desktop browses for Flow servers and reads Dante device names with [python-zeroconf](https://github.com/python-zeroconf/python-zeroconf) (LGPL-2.1-or-later) and [ifaddr](https://github.com/pydron/ifaddr) (MIT). The app includes their licences in the respective `.dist-info` directories.
 

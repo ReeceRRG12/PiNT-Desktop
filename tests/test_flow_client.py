@@ -1,9 +1,12 @@
-"""Flow 0.4 Desktop jobs. Server calls always use a double and fictional metadata."""
+"""Native Flow Desktop jobs with in-memory peers and fictional metadata."""
 
 from dataclasses import asdict, replace
+from functools import partial
 import json
 import os
 from pathlib import Path
+import socket
+import ssl
 import threading
 import unittest
 from unittest.mock import ANY, Mock, patch
@@ -19,6 +22,7 @@ def evidence():
     from flow.model import Plan, revision
 
     doc = json.loads(FIXTURE.read_bytes())
+    doc["app"] = "0.6.7"
     doc["config"].update(bind="192.0.2.50", host="192.0.2.51")
     doc["profile_revision"] = revision(Plan(**doc["config"]))
     for peer in (doc["path"], doc["observed"], *(leg["observed"] for leg in doc["legs"])):
@@ -165,6 +169,16 @@ class ServerClientTests(unittest.TestCase):
         self.assertNotIn("cap", summary(record))
         self.assertFalse(record.settings)
 
+    def test_speed_test_accepts_data_still_arriving_on_a_slow_link(self):
+        self.select_speed_test()
+        for seconds in (12.5, 13.0):
+            with self.subTest(seconds=seconds):
+                self.send.return_value = self.speed_response(seconds)
+                record = self.job().run()
+                self.assertEqual(record.status, "completed")
+                self.assertEqual([leg.seconds for leg in record.legs], [seconds, seconds])
+                self.assertEqual([leg.receiver_mbps for leg in record.legs], [160, 800])
+
     def test_speed_test_keeps_only_complete_legs_when_stopped(self):
         self.select_speed_test()
         for outcome in ("partial", "cancelled"):
@@ -189,7 +203,7 @@ class ServerClientTests(unittest.TestCase):
             self.send.return_value = doc
             with self.assertRaisesRegex(ValueError, "invalid test evidence"):
                 self.job().run()
-        for seconds in (9.75, 11.25):
+        for seconds in (9.75, 13.25):
             self.send.return_value = self.speed_response(seconds)
             with self.assertRaisesRegex(ValueError, "invalid test evidence"):
                 self.job().run()
@@ -278,6 +292,67 @@ class NativeClientTests(unittest.TestCase):
             attempt = self.enterContext(patch(name, side_effect=AssertionError(name)))
             self.addCleanup(attempt.assert_not_called)
 
+    def check_stalled_peer(self, *, stop):
+        """Exercise the real client and time limit with a TLS read that never returns on its own."""
+        from flow.native_protocol import Guard
+        from network.flow_path import Snapshot
+        from network.flow_source import prepare
+
+        link = Snapshot("Example adapter", ("192.0.2.50",), True)
+        review = prepare(link, link.addresses[0], "192.0.2.51", "5202", rate="auto")
+        plan = review.plan
+        path = dict(interface=link.name, host=plan.host, bind=plan.bind, source=plan.bind,
+                    destination=plan.host, port=plan.port, family="IPv4", kind="Ethernet")
+        clock = Mock()
+        clock.time.return_value = clock.monotonic.return_value = 0
+        closed = threading.Event()
+
+        def stuck():
+            if stop:
+                job.cancel()
+            else:
+                clock.time.return_value = clock.monotonic.return_value = plan.timeout
+            if not closed.wait(4):
+                self.fail("Flow left the connection open.")
+            raise ssl.SSLError("Connection closed")
+
+        # As in Flow's test_native_io, replace the OS boundary before allowing the
+        # client into setup. Keep the process offline and bound the fake read.
+        with (
+            patch("socket.socket") as factory,
+            patch("socket.gethostname", return_value="Test client"),
+            patch("platform.platform", return_value="Fixture"),
+            patch("flow.network.native_path", return_value=path),
+            patch("flow.network.bind_device"), patch("flow.network.verify_device"),
+            patch("flow.network.verify_native_scope"),
+            patch("flow.native_io.client_context") as context,
+            patch("flow.native_protocol.Guard", partial(Guard, clock=clock)),
+            patch("network.flow_engine.offline", return_value=False),
+            patch("flow.safety.OFFLINE_NOTICE", ""),
+        ):
+            sock = factory.return_value.__enter__.return_value
+            sock.getsockname.return_value = (plan.bind, 54321)
+            sock.getpeername.return_value = (plan.host, plan.port)
+            sock.connect_ex.return_value = 0
+            tls = context.return_value.wrap_socket.return_value.__enter__.return_value
+            tls.do_handshake.side_effect = stuck
+            factory.shutdown.side_effect = lambda *_: closed.set()
+            job = client.NativeJob.server(review, lambda: link)
+            record = job.run()
+
+        sock.connect_ex.assert_called_once_with((plan.host, plan.port))
+        tls.do_handshake.assert_called_once_with()
+        factory.shutdown.assert_called_once_with(tls, socket.SHUT_RDWR)
+        self.assertFalse(any(t.name == "PiNT Flow time limit" for t in threading.enumerate()))
+        self.assertEqual(record.status, "cancelled" if stop else "failed")
+        self.assertFalse(record.legs)
+
+    def test_stop_interrupts_a_stalled_peer(self):
+        self.check_stalled_peer(stop=True)
+
+    def test_deadline_interrupts_a_stalled_peer(self):
+        self.check_stalled_peer(stop=False)
+
     def test_released_simulation_and_one_use_review(self):
         self.assertEqual(client.availability(), "")
         from flow import simulation
@@ -313,8 +388,8 @@ class NativeClientTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unavailable"):
                 client.NativeJob().run()
         for name, value in (
-            ("importlib.metadata.version", lambda dist: "0.3"),
-            ("flow.brand.VERSION", "0.3"),
+            ("importlib.metadata.version", lambda dist: "0.4"),
+            ("flow.brand.VERSION", "0.4"),
             ("flow.brand.NAME", "Other"),
             ("flow.native.NAME", "Other"),
             ("flow.native.PORT", 5201),

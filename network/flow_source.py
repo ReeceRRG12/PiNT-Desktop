@@ -10,6 +10,8 @@ from network.flow_path import Snapshot
 if TYPE_CHECKING:
     from flow.model import Plan
 
+FLOW_VERSION = "0.6.7"
+
 
 class SetupError(ValueError):
     """Fixed setup messages safe to display to an operator."""
@@ -87,7 +89,7 @@ def prepare(snapshot: Snapshot, source: str, destination: str, port_text: str, r
         from flow import brand, native
         from flow.model import Plan
 
-        if brand.VERSION == "0.4" and native.NAME == "PiNT Flow TCP/1" and native.PORT == 5202:
+        if brand.VERSION == FLOW_VERSION and native.NAME == "PiNT Flow TCP/1" and native.PORT == 5202:
             if automatic:
                 plan = native.speed_plan(bind=source, host=destination, port=port)
                 if plan != Plan(bind=source, host=destination, port=port, duration=10,
@@ -101,4 +103,4 @@ def prepare(snapshot: Snapshot, source: str, destination: str, port_text: str, r
     except Exception:
         # Do not expose installation paths or validation input in a UI event.
         pass
-    raise SetupError("PiNT Flow 0.4 could not verify the plan.")
+    raise SetupError(f"PiNT Flow {FLOW_VERSION} could not verify the plan.")

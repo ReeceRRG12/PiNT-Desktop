@@ -9,8 +9,8 @@ psutil>=5.9.0
 openpyxl>=3.0.0
 pyinstaller==6.22.3
 
-# Matching Flow 0.4 IP test engine, built from the PiNT-Flow checkout.
-./vendor/pint_flow-0.4-py3-none-any.whl
+# Matching Flow 0.6.7 IP test engine. See THIRD_PARTY.md for the commit and SHA-256.
+./vendor/pint_flow-0.6.7-py3-none-any.whl
 zeroconf>=0.154.1,<0.155
 
 # Offline validation of the pinned PiNT Flow run contract

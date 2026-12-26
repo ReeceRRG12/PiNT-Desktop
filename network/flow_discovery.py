@@ -63,7 +63,7 @@ def _server(info, local) -> Server | None:
     txt = {key.lower(): value for key, value in info.properties.items()}
     if not _KEYS.intersection(txt):
         return Server(label, host, info.port)
-    # Flow 0.5 describes the same two wire formats used by Desktop's 0.4 client.
+    # Flow servers advertise separate wire formats for speed and limited tests.
     # Do not fall back to an uncapped test on incomplete or incompatible records.
     if (len(txt) != len(info.properties) or txt.get(b"txtvers") != b"1"
             or not re.fullmatch(rb"[0-9]{1,4}(?:\.[0-9]{1,4}){1,2}", txt.get(b"version") or b"")

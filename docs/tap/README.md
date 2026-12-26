@@ -1,6 +1,6 @@
 # PiNT Tap
 
-Field guide for **PiNT Desktop 2.0.4**. Open **PiNT Tap** under **Speed & AV** in the sidebar.
+Field guide for **PiNT Desktop 2.0.5**. Open **PiNT Tap** under **Speed & AV** in the sidebar.
 
 PiNT Tap listens at one switch port on a Dante or AES67 network and helps an engineer answer these questions.
 

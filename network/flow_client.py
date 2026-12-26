@@ -1,4 +1,4 @@
-"""One reviewed Flow 0.4 client run. Never retry or switch engines."""
+"""One reviewed native Flow client run. Never retry or switch engines."""
 
 from dataclasses import asdict
 from importlib import metadata
@@ -9,11 +9,11 @@ from time import monotonic, time
 from network import flow_engine
 from network.flow_native import read_native
 from network.flow_records import Run
+from network.flow_source import FLOW_VERSION, Review, prepare
 
-_VERSION = "0.4"
 _ENGINE = "PiNT Flow TCP/1"
 _PORT = 5202
-_UNAVAILABLE = "The PiNT Flow 0.4 simulation is unavailable in this installation."
+_UNAVAILABLE = f"The PiNT Flow {FLOW_VERSION} simulation is unavailable in this installation."
 _CANCELLED = "Simulation cancelled."
 _REASONS = ("Stopped by operator.", "Session cleared.", "Closing PiNT.",
             "Adapter changed. Review the path before starting again.")
@@ -21,11 +21,11 @@ _REASONS = ("Stopped by operator.", "Session cleared.", "Closing PiNT.",
 
 def _release():
     try:
-        if metadata.version("pint-flow") != _VERSION:
+        if metadata.version("pint-flow") != FLOW_VERSION:
             return None
         from flow import brand, native
 
-        if (brand.NAME == "PiNT Flow" and brand.VERSION == _VERSION
+        if (brand.NAME == "PiNT Flow" and brand.VERSION == FLOW_VERSION
                 and native.NAME == _ENGINE and native.PORT == _PORT):
             return native
     except Exception:
@@ -59,7 +59,7 @@ def server_availability() -> str:
             return flow_engine.OFFLINE_NOTICE if safety.OFFLINE_NOTICE else ""
     except Exception:
         pass
-    return "The PiNT Flow 0.4 client is unavailable in this installation."
+    return f"The PiNT Flow {FLOW_VERSION} client is unavailable in this installation."
 
 
 def _require(ok):
@@ -69,6 +69,8 @@ def _require(ok):
 
 def _receiver(direction, leg, summary, windows, plan):
     """Reconcile contiguous receiver windows with the reviewed load and duration."""
+    from flow.native_protocol import window_fits
+
     timing = leg["receiver_timing"][direction]
     bps = plan.rate * 1_000_000
     _require(leg["direction"] == direction and leg["repetition"] == 1
@@ -85,7 +87,7 @@ def _receiver(direction, leg, summary, windows, plan):
     for row, following in zip(windows, windows[1:]):
         _require(row["seconds"] == 1 and row["end"] == following["start"])
     _require(isclose(sum(row["seconds"] for row in windows), summary["seconds"])
-             and plan.duration - 0.1 <= summary["seconds"] <= plan.duration + 1
+             and window_fits(summary["seconds"], plan.duration)
              and 0 < summary["bytes"] == sum(row["bytes"] for row in windows))
     if bps:
         _require(windows[0]["bytes"] <= plan.rate * 131_250  # One second plus five 10 ms slots.
@@ -99,7 +101,7 @@ def _result(doc, review=None) -> Run:
     plan = review.plan if live else Plan(port=_PORT, bind="192.0.2.50", host="192.0.2.51",
                                          duration=2, rate=1, direction="sequential")
     _require(doc["schema"] == "network.run/1" and doc["source"] == ("live" if live else "simulated")
-             and doc["app"] == _VERSION and doc["role"] == "client"
+             and doc["app"] == FLOW_VERSION and doc["role"] == "client"
              and doc["profile"] == doc["engine"] == _ENGINE
              and doc["config"] == asdict(plan) and doc["profile_revision"] == revision(plan))
     if not live:
@@ -162,7 +164,6 @@ class NativeJob:
 
     def _verify_server(self):
         from flow import native
-        from network.flow_source import Review, prepare
 
         _require(type(self._review) is Review)
         snapshot, plan = self._current(), self._review.plan

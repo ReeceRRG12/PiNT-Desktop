@@ -1,6 +1,6 @@
 # PiNT Flow in Desktop
 
-Field guide for **PiNT Desktop 2.0.4**. Open **PiNT Flow** under **Speed & AV** in the sidebar, or press **Command-Shift-F** on macOS or **Ctrl-Shift-F** on Windows. **Speed test** opens first.
+Field guide for **PiNT Desktop 2.0.5**. Open **PiNT Flow** under **Speed & AV** in the sidebar, or press **Command-Shift-F** on macOS or **Ctrl-Shift-F** on Windows. **Speed test** opens first.
 
 Finish or stop **Check stream**, **Watch 2 min** or **List streams** (list arriving streams) in PiNT Tap before starting a Flow test or server. Wait for any multicast leave to finish. The same exclusion applies when Flow starts first. Tap can still listen for clocks, announcements and devices.
 
@@ -39,7 +39,7 @@ Leave **Simulation** selected and choose **Loss from 700 Mbps**. Select **Review
 1. On the other computer open **PiNT Flow → Server → LAN speed test**. Choose the LAN address and start the server.
 2. On the **Speed test** screen, check the adapter and local IPv4 address. If the adapter has several addresses, choose one. Select **Find servers**, then **Choose** beside the server you recognise. You can also enter its IPv4 address and port directly.
 3. Check the server address, port and mode. **Start speed test** runs one TCP stream for 10 seconds of upload followed by 10 seconds of download. The test uses available bandwidth and can briefly slow other traffic. Choose **Stop** at any time.
-4. **Results** shows the receiver rate in Mbps for each direction. Both computers and the network between them can affect the result. Use **View details** for the underlying report or **Export** for file options.
+4. **Results** shows the receiver rate in Mbps for each direction. On slower links the last data can take up to three extra seconds to arrive. The rate includes that time. Both computers and the network between them can affect the result. Use **View details** for the underlying report or **Export** for file options.
 
 For a short diagnostic, select **Limited test** on the server. Choosing an advertised limited server shows the limit field. For manual setup select **Use limited test**. Choose a whole number from 1 to 100 Mbps within the server limit, then **Start limited test**. The default is 1 Mbps for two seconds each way. A capped result cannot establish maximum link speed.
 
@@ -49,7 +49,7 @@ For a short diagnostic, select **Limited test** on the server. Choosing an adver
 
 Use a waiting server with discovery enabled, such as the Flow 0.5 implementation. Flow 0.4 does not advertise. If multicast is blocked, the server is on a different VLAN or the list is empty, check the server screen and enter its IPv4 and port manually. If a server has already accepted a test, start it again. Limited servers must allow at least 1 Mbps and two seconds per direction to appear in Desktop.
 
-Use a trusted network. The default port is TCP 5202 and the client cannot verify the server's identity. Select the same mode on both computers. Desktop does not retry or switch to **iPerf3** automatically. Both ends need a build with LAN speed test support. The included wheel supplies the matching client. Use a fresh environment if a different 0.4 build is already installed.
+Test only with a computer you control on a trusted network. The default port is TCP 5202 and the client cannot verify the server's identity. Select the same mode on both computers. Desktop does not retry or switch to **iPerf3** automatically. Both ends need a build with LAN speed test support. Desktop includes the Flow 0.6.7 client. It closes a stalled connection on **Stop** or timeout. For a source installation, install the wheel listed in [requirements.txt](../../requirements.txt).
 
 The [server picker](discovery.png) and [speed results](speed-results.png) show Desktop 2.0.0 on macOS. All the pictures in this guide use fictional adapters, servers and rates.
 
@@ -67,7 +67,7 @@ To check the client without opening Desktop, use the provisioned Python environm
 python -I -B scripts/check_flow_memory.py
 ```
 
-The script sets the Flow offline hold and rejects audited Python socket, resolver and child process operations. It exercises the 0.4 library in memory, AV v1 fixtures and a simulated peer, fictional interface metadata, DNS-SD records in a zeroconf cache, headless controls, history and exports. Physical connections, packaged permissions and window rendering need separate checks.
+The script sets the Flow offline hold and rejects audited Python socket, resolver and child process operations. It runs Flow 0.6.7 in memory and checks that **Stop** and time limits end a stalled connection. It also checks AV v1 examples, a simulated peer, fictional adapter details, DNS-SD records in a zeroconf cache, headless controls, history and exports. Physical connections, packaged permissions and window rendering need separate checks.
 
 ## Import and review
 

@@ -1,7 +1,7 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-2.0.4-blue)
+![Source version](https://img.shields.io/badge/source-2.0.5-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
@@ -111,6 +111,11 @@ The Windows executable is unsigned. Mac builds are ad-hoc signed,
 warnings or launch restrictions may apply. CI builds Windows x64, Apple Silicon
 and Intel packages and runs offline tests. Physical network capture acceptance
 testing and Apple distribution signing/notarisation remain outstanding.
+
+## What's new in 2.0.5
+
+- PiNT Flow 0.6.7 closes a stalled LAN speed test when you press **Stop** or the test times out.
+- Desktop keeps valid results when the last data takes up to three seconds to arrive. See the [release notes](docs/release-notes-2.0.5.md).
 
 ## What's new in 2.0.4
 
@@ -428,6 +433,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v2.0.5](docs/release-notes-2.0.5.md)** | Stop stalled LAN speed tests and keep valid results on slower links |
 | **[v2.0.4](docs/release-notes-2.0.4.md)** | AV video path checks, DM-NVX-363 bitrate guidance and shared AV reports |
 | **[v2.0.3](docs/release-notes-2.0.3.md)** | PiNT Tap priority history, passive watch, dropout evidence and local port comparisons |
 | **[v2.0.2](docs/release-notes-2.0.2.md)** | Update both OpenSSL libraries, clear the Intel Mac warning and check TLS in every package |
@@ -492,6 +498,7 @@ PiNT-Desktop/
 - [x] **v2.0.2** updates OpenSSL and checks the packaged TLS libraries on Windows and both Macs
 - [x] **v2.0.4** adds AV video path tests to PiNT Flow and labels overlapping PiNT Tap observations
 - [x] **v2.0.3** adds priority history, a passive watch, dropout evidence and soundcheck comparisons to PiNT Tap
+- [x] **v2.0.5** updates the bundled Flow client to enforce Stop and time limits and accept delayed results
 - [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation
 
 ---
