@@ -42,6 +42,17 @@ class LaunchTests(unittest.TestCase):
         for operation in (self.mac, self.win, self.run, self.start, self.browser):
             operation.assert_not_called()
 
+    @patch("sys.platform", "darwin")
+    def test_scope_length_matches_the_terminal_receiver(self):
+        self.mac.return_value = ("/PiNT Terminal.app", "0.7.6")
+        limit = "fe80::1%" + "a" * 64
+        self.assertEqual(launch_terminal("ssh", limit), Launch.PREFILLED)
+        self.assertEqual(self.run.call_args.args[0][-1], limit)
+        with self.assertRaises(ValueError):
+            launch_terminal("telnet", limit + "a")
+        self.mac.assert_called_once()
+        self.run.assert_called_once()
+
     def test_both_protocols_are_separate_arguments_on_both_systems(self):
         for protocol, host in (("ssh", ADDRESS), ("telnet", SCOPED), ("ssh", "2001:db8::3")):
             for version in ("0.7.6", "0.7.10", "1.0.0"):
@@ -171,6 +182,28 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual([c.args[-1] for c in reg.QueryValueEx.call_args_list[-2:]], ["executable", "version"])
             reg.OpenKey.side_effect = FileNotFoundError
             self.assertIsNone(windows.registered_terminal())
+
+    @patch("sys.platform", "win32")
+    @patch("platform.machine", return_value="AMD64")
+    @patch("gui.windows_terminal.start")
+    @patch("gui.desktop._open_downloads", return_value=Launch.DOWNLOAD)
+    def test_relocation_uses_the_new_registration_on_the_next_click(self, downloads, start, machine):
+        moved = r"E:\Portable Tools\PiNT Terminal.exe"
+        values = {"executable": EXE, "version": "0.7.6"}
+        reg = Mock(REG_SZ=1)
+        reg.OpenKey.return_value = Mock(__enter__=Mock(), __exit__=Mock(return_value=False))
+        reg.QueryValueEx.side_effect = lambda key, name: (values[name], reg.REG_SZ)
+        files = {EXE}
+        with patch.dict(sys.modules, winreg=reg), patch("os.path.isfile", side_effect=files.__contains__):
+            self.assertEqual(launch_terminal("ssh", ADDRESS), Launch.PREFILLED)
+            files.clear()
+            files.add(moved)
+            self.assertEqual(launch_terminal("ssh", ADDRESS), Launch.DOWNLOAD)
+            values["executable"] = moved
+            self.assertEqual(launch_terminal("telnet", SCOPED), Launch.PREFILLED)
+        self.assertEqual([item.args[0] for item in start.call_args_list],
+                         [[EXE, "--connect", "ssh", ADDRESS], [moved, "--connect", "telnet", SCOPED]])
+        downloads.assert_called_once_with()
 
 
 class WindowsProcessTests(unittest.TestCase):

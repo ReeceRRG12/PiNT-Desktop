@@ -21,7 +21,8 @@ def management_address(value):
         raise ValueError("Expected an IP address")
     address = ipaddress.ip_address(value)
     scope = getattr(address, "scope_id", None)
-    if scope and not re.fullmatch(r"[A-Za-z0-9_.-]+", scope):
+    # Match PiNT Terminal’s ConnectRequest before reporting a successful launch.
+    if scope and not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", scope):
         raise ValueError("Invalid address scope")
     return str(address)
 

@@ -6,7 +6,7 @@
 
 Select **SSH** or **Telnet** on an identified switch to open PiNT Terminal.
 Version 0.7.6 or later fills in the protocol and management address, including
-IPv6 addresses with an interface scope. You choose when to connect.
+IPv6 addresses with an interface scope of up to 64 characters. You choose when to connect.
 
 - Desktop opens an older recognised copy without arguments and copies the
   address for you to paste. It does the same if it cannot read the version.
