@@ -1,7 +1,7 @@
 import tkinter as tk
 
 import customtkinter as ctk
-from gui import motion, theme, widgets
+from gui import desktop, motion, theme, widgets
 
 
 class SettingsTab:
@@ -33,6 +33,14 @@ class SettingsTab:
         self._switch(app, "Check for updates when PiNT starts",
                      "Asks GitHub for the latest stable version. PiNT never downloads it without asking.",
                      self._updates_var, self._apply)
+
+        if desktop.supports_terminal():
+            row = self._row(app, "SSH and Telnet", "Choose which app Port ID opens for a switch.")
+            choices = ("PiNT Terminal", desktop.system_client())
+            menu = widgets.option_menu(row, choices, width=174, command=self._set_terminal)
+            menu.pack(side="right", padx=(16, 0))
+            # Port ID can change this preference while Settings is hidden.
+            tk.Misc.bind(row, "<Map>", lambda event: menu.set(choices[0 if s.use_pint_terminal else 1]))
 
         self._feedback = ctk.CTkLabel(parent, text="", fg_color="transparent", text_color=theme.SUCCESS,
                                       font=theme.font(13), anchor="w", height=22)
@@ -72,6 +80,10 @@ class SettingsTab:
 
     def _switch(self, card, title, note, variable, command):
         widgets.Switch(self._row(card, title, note), variable, command).pack(side="right", padx=(16, 0))
+
+    def _set_terminal(self, choice):
+        self._state.settings.use_pint_terminal = choice == "PiNT Terminal"
+        self._apply()
 
     def _set_motion(self):
         """Keep a choice made here, instead of following the computer's own setting."""

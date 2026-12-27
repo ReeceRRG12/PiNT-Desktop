@@ -27,12 +27,14 @@ class AppSettings:
         self.mdns_timeout = 30
         self.monitor_poll_ms = 2000
         self.check_updates_on_startup = False
+        self.use_pint_terminal = True
         self.animations = None  # Follow the computer's own setting until a choice is made here.
         try:
             values = json.loads(self._path.read_text(encoding="utf-8"))
             if not isinstance(values, dict):
                 return
             self.check_updates_on_startup = values.get("check_updates_on_startup") is True
+            self.use_pint_terminal = values.get("use_pint_terminal") is not False
             if isinstance(values.get("animations"), bool):
                 self.animations = values["animations"]
             for name, (low, high) in self.LIMITS.items():
@@ -45,6 +47,7 @@ class AppSettings:
     def save(self):
         values = {name: getattr(self, name) for name in self.LIMITS}
         values["check_updates_on_startup"] = self.check_updates_on_startup
+        values["use_pint_terminal"] = self.use_pint_terminal
         if self.animations is not None:
             values["animations"] = self.animations
         values["version"] = 1

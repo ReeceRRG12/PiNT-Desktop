@@ -40,6 +40,7 @@ a = Analysis(
         'flow.simulation',
         'gui',
         'gui.desktop',
+        'gui.windows_terminal',
         'gui.draw',
         'gui.history',
         'gui.interface_picker',

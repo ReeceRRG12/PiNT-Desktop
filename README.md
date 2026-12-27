@@ -1,7 +1,7 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-2.0.6-blue)
+![Source version](https://img.shields.io/badge/source-2.0.7-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
@@ -16,7 +16,7 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **Multi-vendor LLDP support:** tested with TP-Link, Ruckus, UniFi and more
 - **Port ID card layout:** Switch, Port, Protocol, Model, IP and VLAN displayed as live info cards. If the switch also sends a port description or ID, it appears beneath the port
 - **Network adapter picker:** lists your current interfaces each time you open it, with a recommended highlight, and remembers your choice for the session. Scans then stay on that adapter. Choose Auto-detect to let your computer pick the route, for example to reach a host over a VPN
-- **Quick Launch buttons:** once a management IP is found, SSH via macOS Terminal or Windows PuTTY/OpenSSH, optional Telnet clients, and HTTP/HTTPS in your browser
+- **Quick Launch buttons:** open a switch address in PiNT Terminal for SSH or Telnet, or in your browser for HTTP or HTTPS
 - **Port Monitor tab:** displays negotiated link speed and duplex; tracks dropped and errored packets since monitoring started for basic cable-test feedback, with a history of each reading and a count of lost links
 - **[PiNT Flow](docs/flow/README.md)** finds advertised Flow servers on the selected adapter and measures LAN upload and download speeds. Choose a limited test for diagnostics or use the separate iPerf3 client and five-minute server.
 - **[AV video path](docs/flow/README.md#av-video-path)** in PiNT Flow checks which DM-NVX-363 settings or custom bitrates fit a proposed path with headroom. Try the offline examples first. Live tests need an authorised maintenance window or isolated network and a compatible AV peer.
@@ -34,7 +34,7 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **Copy to clipboard:** paste results directly into Teams or email. Click any value on Port ID or IP & DHCP to copy just that
 - **Modern desktop UI:** grouped navigation, clear result cards, sortable tables, a line that shows progress, and window sizing that respects display height and native DPI. Animations can be turned off
 - **Capture setup guidance:** opens the official Npcap download page when needed on Windows
-- **Saved preferences:** scan times, monitor interval, animations and update checks persist across launches
+- **Saved preferences:** scan times, monitor interval, terminal choice, animations and update checks persist across launches
 - **Software updates** in About check for stable releases and download a verified package for your device. See [Updating PiNT](#updating-pint) for the one-off manual update.
 - **Desktop bundles:** Windows `.exe` and macOS `.app`; Python is included
 
@@ -92,7 +92,7 @@ The SHA-256 check detects corruption. Publisher signing remains a separate step.
 - Wired Ethernet connected to a managed switch for LLDP/CDP port identification.
 - For a [PiNT Flow Quick Test](docs/flow/README.md), use an authorised server that accepts two connections. On macOS, select Wi-Fi to test it even with Ethernet attached. Flow works without packet capture.
 - Packet capture access for Port ID, ARP, mDNS capture, PiNT Tap and DHCP scope probing.
-- SSH: macOS Terminal, or PuTTY/Windows OpenSSH. Telnet needs an optional client.
+- For SSH and Telnet, see [Opening a terminal from Port ID](#opening-a-terminal-from-port-id).
 
 On **Windows**, install [Npcap](https://npcap.com/#download) with permissions
 appropriate to your account. Administrator access is needed to install the driver;
@@ -110,6 +110,31 @@ The Windows executable is unsigned. Mac builds are ad-hoc signed,
 warnings or launch restrictions may apply. CI builds Windows x64, Apple Silicon
 and Intel packages and runs offline tests. Physical network capture acceptance
 testing and Apple distribution signing/notarisation remain outstanding.
+
+### Opening a terminal from Port ID
+
+Once a switch advertises a management address, choose **SSH** or **Telnet**.
+[PiNT Terminal](https://pinetworktools.com/terminal#downloads) 0.7.6 or later
+opens with that protocol and the IPv4 or IPv6 address filled in. You decide
+when to connect. Desktop sends no credentials.
+
+- On Windows, open the packaged PiNT Terminal once after downloading or moving
+  it. Desktop uses the path and version saved by Terminal. Older Windows
+  copies did not register a path, so Desktop treats them as missing.
+- On Apple Silicon with macOS 15.4 or later, macOS selects the installed copy.
+  If Desktop finds an older copy or cannot read its version, it opens the app
+  and copies the address for you to paste.
+- If Desktop cannot find Terminal, it opens the download page. Offline, return
+  to Port ID and choose the smaller button beside the message. Desktop remembers
+  that choice for both protocols. Use **Settings → SSH and Telnet** to change it.
+- The system option opens macOS Terminal or, on Windows, PuTTY if available,
+  then Windows OpenSSH or Telnet. System Telnet needs a client installed.
+  Intel Macs and Macs running an earlier macOS always use the system option.
+
+## What's new in 2.0.7
+
+- Port ID opens PiNT Terminal for SSH and Telnet. You can keep using your existing client when working offline.
+- See the [2.0.7 release notes](docs/release-notes-2.0.7.md).
 
 ## What's new in 2.0.6
 
@@ -259,6 +284,17 @@ For a **LAN speed test**, start a PiNT Flow server on another computer. Open **P
 Preferences are saved as you change them, to
 `~/Library/Application Support/PiNT/settings.json` on macOS or
 `%APPDATA%/PiNT/settings.json` on Windows. Scan results remain session-only.
+
+### Try Port ID without a switch
+
+Run `python scripts/port_sample.py` in the development environment. Select
+a case at the top, then press **SSH** or **Telnet**. The sample uses the
+real Port ID and Settings pages with a fictional switch and temporary
+settings. Changing case resets the terminal choice. The four example cases
+simulate launches. The older-copy case copies the sample IP to your clipboard.
+On a supported computer, choose **My installed copy** to open your own PiNT
+Terminal when you press a button. Leave the sample address unconnected.
+The sample never starts a system client, scan or browser.
 
 ### Test and build
 
@@ -438,6 +474,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v2.0.7](docs/release-notes-2.0.7.md)** | Open SSH and Telnet in PiNT Terminal or remember a system client |
 | **[v2.0.6](docs/release-notes-2.0.6.md)** | More reliable device discovery, Excel exports, Tap comparisons and Flow reports |
 | **[v2.0.5](docs/release-notes-2.0.5.md)** | Stop stalled LAN speed tests and keep valid results on slower links |
 | **[v2.0.4](docs/release-notes-2.0.4.md)** | AV video path checks, DM-NVX-363 bitrate guidance and shared AV reports |
@@ -506,6 +543,7 @@ PiNT-Desktop/
 - [x] **v2.0.3** adds priority history, a passive watch, dropout evidence and soundcheck comparisons to PiNT Tap
 - [x] **v2.0.5** updates the bundled Flow client to enforce Stop and time limits and accept delayed results
 - [x] **v2.0.6** fixes discovery, exports, Tap evidence and Flow source selection and reporting
+- [x] **v2.0.7** opens PiNT Terminal from Port ID and remembers the system client option
 - [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation
 
 ---

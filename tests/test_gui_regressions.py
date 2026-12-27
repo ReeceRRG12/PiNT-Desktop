@@ -521,8 +521,8 @@ class ButtonRoomTests(unittest.TestCase):
         tab._session_generation = tab._state.session.generation
         tab._update_ui({"protocol": "LLDP", "ip": "192.0.2.1"}, Mock())
         body = tab._cards.master
-        self.assertEqual([made for made in order if made.master is body], [tab._btn_frame, tab._cards])
-        self.assertEqual([tab._btn_frame.side, tab._cards.side], ["bottom", "top"])
+        self.assertEqual([made for made in order if made.master is body], [tab._footer, tab._btn_frame, tab._cards])
+        self.assertEqual([tab._footer.side, tab._btn_frame.side, tab._cards.side], ["bottom", "bottom", "top"])
         self.assertEqual([made for made in order if made.master is tab._btn_frame], [tab.copy_btn, tab._ql_frame])
         self.assertLess(order.index(body), order.index(tab._help))
         for part in (tab._cards, body):

@@ -1,9 +1,10 @@
 import threading
+import tkinter as tk
 import webbrowser
 
 import customtkinter as ctk
 from gui import theme, widgets
-from gui.desktop import launch_terminal, management_address
+from gui.desktop import Launch, launch_terminal, management_address, system_client
 from gui.link_map import LinkMap
 from network.flow_path import snapshot
 
@@ -57,6 +58,12 @@ class PortTab:
         self._model_val    = self._card(grid, "Model",              1, 1)
         self._protocol_val = self._card(grid, "Protocol",           2, 1)
 
+        # Give the offline choice and explanation space before the cards scroll.
+        self._footer = ctk.CTkFrame(body, fg_color="transparent", corner_radius=0)
+        self._footer.pack(side="bottom", fill="x", padx=theme.EDGE, pady=(6, 0))
+        self._fallback = widgets.secondary_button(
+            self._footer, f"Use {system_client()} instead", None, height=30,
+            text_color=theme.ACCENT, font=theme.font(12))
         self._btn_frame = ctk.CTkFrame(body, fg_color="transparent", corner_radius=0)
         self._btn_frame.pack(side="bottom", fill="x", padx=theme.EDGE, pady=(2, 8))
         self.copy_btn = widgets.secondary_button(
@@ -71,12 +78,12 @@ class PortTab:
         # Packed after the buttons, so the cards get the space that is left.
         grid.pack(fill="x", padx=(theme.EDGE - 5, theme.EDGE - 5 - widgets.BAR), pady=(0, 8))
         self._help = ctk.CTkLabel(
-            parent, text="Connect to a managed switch, choose your adapter, then identify the port.",
+            self._footer, text="Connect to a managed switch, choose your adapter, then identify the port.",
             text_color=theme.FG_DIM, font=theme.font(13), anchor="w", justify="left",
             wraplength=650)
-        self._help.pack(fill="x", padx=theme.EDGE, pady=(6, 0))
-        parent.bind("<Configure>", lambda e: self._help.configure(
-            wraplength=max(250, e.width / self._help._get_widget_scaling() - 2 * theme.EDGE)), add="+")
+        self._help.pack(side="left", fill="x", expand=True)
+        tk.Misc.bind(self._help, "<Configure>", lambda e: self._help.configure(
+            wraplength=max(200, e.width / self._help._get_widget_scaling() - 6)), add="+")
 
     def _card(self, parent, label, col, row, primary=False):
         card = widgets.card(parent)
@@ -115,6 +122,7 @@ class PortTab:
     # ── Scan logic ────────────────────────────────────────────────────────────
 
     def start_scan(self):
+        self._fallback.pack_forget()
         self._state.attachment.clear()
         self._scan_generation = self._state.adapter_generation
         self._session_generation = self._state.session.generation
@@ -222,14 +230,48 @@ class PortTab:
         except ValueError:
             return ""
 
-    def _launch(self, protocol):
+    def _launch(self, protocol, *, choose_system=False):
+        self._fallback.pack_forget()
         ip = self._mgmt_ip()
         if not ip:
             return
+        settings = self._state.settings
+        warning = ""
+        if choose_system:
+            settings.use_pint_terminal = False
+            try:
+                settings.save()
+            except OSError:
+                warning = " Could not save this choice beyond this session."
         try:
-            launch_terminal(protocol, ip)
+            result = launch_terminal(protocol, ip, use_pint=settings.use_pint_terminal)
         except Exception as exc:
-            self._help.configure(text=str(exc), text_color=theme.ERROR)
+            self._help.configure(text=str(exc) + warning, text_color=theme.ERROR)
+            return
+        colour = theme.SUCCESS
+        if result in (Launch.DOWNLOAD, Launch.BROWSER_FAILED):
+            message = ("PiNT Terminal isn’t installed. Opening the download page."
+                       if result == Launch.DOWNLOAD else
+                       "PiNT Terminal isn’t installed. Couldn’t open the download page.")
+            colour = theme.WARNING
+            self._fallback.configure(command=lambda: self._launch(protocol, choose_system=True))
+            self._fallback.pack(side="right", before=self._help, padx=(12, 0))
+        elif result == Launch.COPY_ADDRESS:
+            try:
+                self._root.clipboard_clear()
+                self._root.clipboard_append(ip)
+                message = "Address copied. Paste it into PiNT Terminal."
+            except tk.TclError:
+                message = f"Couldn’t copy the address. Enter {ip} in PiNT Terminal."
+            message += " Update PiNT Terminal to fill it in automatically."
+            colour = theme.WARNING
+        elif result == Launch.SYSTEM:
+            message = f"Opening {protocol.upper()} with {system_client()}."
+            if choose_system:
+                message += " Change this choice in Settings."
+        else:
+            message = f"Opening PiNT Terminal with {ip} for {protocol.upper()}."
+        self._help.configure(text=message + warning, text_color=theme.WARNING if warning else colour)
 
     def _launch_ssh(self):
         self._launch("ssh")

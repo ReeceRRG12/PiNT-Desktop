@@ -1,7 +1,4 @@
-"""Small requests to macOS and Windows that Tk does not offer. Each one is optional.
-
-They only change how PiNT looks, so any failure is ignored.
-"""
+"""Small requests to macOS and Windows that Tk does not offer."""
 
 import ctypes
 from pathlib import Path
@@ -23,6 +20,16 @@ def _objc():
         call = ctypes.CFUNCTYPE(returns, c_void_p, c_void_p, *(kind for kind, _ in arguments))(address)
         return call(target, library.sel_registerName(message), *(value for _, value in arguments))
     return send
+
+
+def mac_application(identifier):
+    """Ask Launch Services for its preferred copy, even if other builds exist."""
+    send = _objc()
+    workspace = send(b"NSWorkspace", b"sharedWorkspace")
+    name = send(b"NSString", b"stringWithUTF8String:", (ctypes.c_char_p, identifier.encode()))
+    url = send(workspace, b"URLForApplicationWithBundleIdentifier:", (ctypes.c_void_p, name))
+    path = send(url, b"fileSystemRepresentation", returns=ctypes.c_char_p)
+    return Path(path.decode()) if path else None
 
 
 def animations_wanted():

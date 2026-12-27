@@ -103,6 +103,11 @@ class SettingsTests(unittest.TestCase):
 
 
 class TerminalTests(unittest.TestCase):
+    def setUp(self):
+        # Exercise the Windows command selection on every test host.
+        win = self.enterContext(patch("gui.windows_terminal._Windows"))
+        win.return_value.elevated.return_value = False
+
     def test_discovery_cannot_inject_terminal_arguments(self):
         for value in ("-oProxyCommand=bad", "192.0.2.1; echo bad", "$(bad)", "fe80::1%x;bad"):
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -111,7 +116,7 @@ class TerminalTests(unittest.TestCase):
     @patch("gui.desktop.subprocess.run")
     @patch("gui.desktop.sys.platform", "darwin")
     def test_mac_ssh_uses_terminal_registered_url(self, run):
-        launch_terminal("ssh", "2001:db8::1")
+        launch_terminal("ssh", "2001:db8::1", use_pint=False)
         self.assertEqual(run.call_args.args[0],
                          ["/usr/bin/open", "-a", "Terminal", "ssh://[2001:db8::1]"])
 
@@ -119,7 +124,7 @@ class TerminalTests(unittest.TestCase):
     @patch("gui.desktop._find_putty", return_value="putty.exe")
     @patch("gui.desktop.sys.platform", "win32")
     def test_windows_keeps_putty_support(self, find, popen):
-        launch_terminal("ssh", "192.0.2.1")
+        launch_terminal("ssh", "192.0.2.1", use_pint=False)
         popen.assert_called_once_with(["putty.exe", "-ssh", "192.0.2.1"])
 
 
@@ -139,7 +144,7 @@ class TerminalTests(unittest.TestCase):
                     with patch("gui.desktop.sys.platform", "win32"), patch(
                             "gui.desktop.subprocess.Popen") as popen, patch.object(
                             subprocess, "CREATE_NEW_CONSOLE", 16, create=True):
-                        launch_terminal(protocol, "192.0.2.1")
+                        launch_terminal(protocol, "192.0.2.1", use_pint=False)
                     self.assertEqual(popen.call_args.args[0], [os.path.join(tools, protocol + ".exe"), "192.0.2.1"])
 
     def test_windows_start_leaves_the_folder_before_scapy_loads(self):
