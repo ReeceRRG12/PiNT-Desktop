@@ -1,4 +1,6 @@
+import math
 import threading
+import time
 import tkinter as tk
 import webbrowser
 
@@ -7,11 +9,12 @@ from gui import theme, widgets
 from gui.desktop import Launch, launch_terminal, management_address, system_client
 from gui.link_map import LinkMap
 from network.flow_path import snapshot
+from network.fdp_parser import remaining_hold
 
 
 class PortTab:
     """
-    Port ID: listens for LLDP and CDP to name the switch port at the other end of the cable.
+    Port ID: shows the first usable LLDP, CDP or FDP announcement on the selected link.
     A diagram shows the cable, and cards below it fill in once the switch is heard.
     Buttons for SSH, Telnet, HTTP and HTTPS appear with a management address.
     """
@@ -23,8 +26,8 @@ class PortTab:
         self._build(parent)
 
     def _build(self, parent):
-        widgets.description(parent, "Names the switch and port at the other end of your Ethernet cable, "
-                                    "from the LLDP or CDP announcements that managed switches send.")
+        widgets.description(parent, "Listen for LLDP, CDP and FDP on the selected Ethernet adapter. "
+                                    "Port ID shows the first usable announcement.")
 
         toolbar = ctk.CTkFrame(parent, fg_color="transparent")
         toolbar.pack(fill="x", padx=theme.EDGE, pady=(0, 14))
@@ -54,7 +57,7 @@ class PortTab:
         self._port_val.master.bind("<Configure>", lambda e: self._port_detail.configure(
             wraplength=max(100, e.width / self._port_detail._get_widget_scaling() - 36)), add="+")
         self._vlan_val     = self._card(grid, "VLAN",               2, 0, primary=True)
-        self._ip_val       = self._card(grid, "Management address", 0, 1)
+        self._ip_val       = self._card(grid, "Advertised IP",      0, 1)
         self._model_val    = self._card(grid, "Model",              1, 1)
         self._protocol_val = self._card(grid, "Protocol",           2, 1)
 
@@ -130,11 +133,11 @@ class PortTab:
         timeout = self._state.settings.port_timeout
         self.scan_btn.configure(state="disabled")
         self.status.configure(
-            text=f"Listening for LLDP and CDP for up to {timeout} s",
+            text=f"Listening for LLDP, CDP and FDP for up to {timeout} s",
             text_color=theme.ACCENT)
         self._device = {}
         self.copy_btn.configure(state="disabled")
-        self._help.configure(text="LLDP usually repeats every 30 seconds, and CDP every 60.",
+        self._help.configure(text="Announcement intervals vary. The switch must advertise on this link.",
                              text_color=theme.FG_DIM)
         self._reset_cards()
         self._ql_frame.pack_forget()
@@ -171,11 +174,19 @@ class PortTab:
 
         if device:
             protocol = device.get('protocol', 'Unknown')
+            if protocol == "FDP":
+                remaining = remaining_hold(device, time.time())
+                if not remaining:
+                    self._device = device
+                    self._expire_fdp(device)
+                    self.scan_btn.configure(state="normal")
+                    return
+                self._root.after(math.ceil(remaining * 1000), self._expire_fdp, device)
             values = (
                 (self._switch_val, device.get('name', '—'), theme.FG),
                 (self._port_val, device.get('port', '—'), theme.FG),
                 (self._protocol_val, protocol, theme.FG),
-                # CDP has a hardware model. LLDP only has a system description.
+                # CDP and FDP can carry a hardware model as well as software.
                 (self._model_val, device.get('model') or device.get('description') or '—', theme.FG),
                 (self._ip_val, device.get('ip', '—'), theme.ACCENT),
                 (self._vlan_val, str(device.get('vlan', '—')), theme.FG))
@@ -186,9 +197,10 @@ class PortTab:
 
             self._device = device
             self.copy_btn.configure(state="normal")
-            self._help.configure(text="Saved to this session. Use Export results to keep it.",
-                                 text_color=theme.FG_DIM)
-            self.status.configure(text=f"Switch identified over {protocol}", text_color=theme.SUCCESS)
+            hint = ("FDP can pass through switches. Confirm the advertised port and IP before use."
+                    if protocol == "FDP" else "Saved to this session. Use Export results to keep it.")
+            self._help.configure(text=hint, text_color=theme.FG_DIM)
+            self.status.configure(text=f"Announcement received over {protocol}", text_color=theme.SUCCESS)
             self._state.attachment.record(observation, device)
             self._state.session.add_port_scan(device, adapter=observation.name,
                                               observed_at=observation.utc)
@@ -202,14 +214,35 @@ class PortTab:
                 text="No switch detected. Are you plugged into a managed switch?",
                 text_color=theme.ERROR)
             self._ql_frame.pack_forget()
-            self._help.configure(text="Check the selected Ethernet adapter. The switch must advertise LLDP or CDP.", text_color=theme.FG_DIM)
+            self._help.configure(text="Check the Ethernet adapter. The switch must advertise LLDP, CDP or FDP.", text_color=theme.FG_DIM)
 
         self.scan_btn.configure(state="normal")
 
-    # ── Clipboard ─────────────────────────────────────────────────────────────
+    def _expire_fdp(self, device):
+        # A queued timeout must never invalidate a more recent scan.
+        if device is not self._device:
+            return
+        self._device = {}
+        self._state.attachment.clear()
+        self.copy_btn.configure(state="disabled")
+        self._fallback.pack_forget()
+        self._ql_frame.pack_forget()
+        self._reset_cards()
+        self._map.silent("FDP expired")
+        self.status.configure(text="FDP announcement expired", text_color=theme.FG_DIM)
+        self._help.configure(text="Identify the port again for a fresh observation.",
+                             text_color=theme.FG_DIM)
+
+    def _current(self):
+        if self._device.get("protocol") == "FDP":
+            if (self._scan_generation != self._state.adapter_generation or
+                    self._session_generation != self._state.session.generation or
+                    not remaining_hold(self._device, time.time())):
+                self._expire_fdp(self._device)
+        return bool(self._device)
 
     def copy_to_clipboard(self):
-        if not self._device:
+        if not self._current():
             return
         d = self._device
         port = d.get('port', 'Unknown')
@@ -225,6 +258,8 @@ class PortTab:
     # ── Quick-launch helpers ──────────────────────────────────────────────────
 
     def _mgmt_ip(self):
+        if not self._current():
+            return ""
         try:
             return management_address(self._device.get("ip", ""))
         except ValueError:

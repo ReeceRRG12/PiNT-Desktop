@@ -72,7 +72,7 @@ def _check_context(data):
     if data.get("switch_port") or data.get("switch"):
         _require(data.get("verified") and data.get("adapter")
                  and data["adapter"] == data.get("port_adapter")
-                 and data.get("switch_protocol") in ("LLDP", "CDP")
+                 and data.get("switch_protocol") in ("LLDP", "CDP", "FDP")
                  and data.get("port_observed_utc"))
 
 

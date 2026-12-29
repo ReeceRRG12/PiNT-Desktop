@@ -1,18 +1,18 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-2.0.7-blue)
+![Source version](https://img.shields.io/badge/source-2.0.8-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
-![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
+![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20FDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
 
-A lightweight desktop network tool for field technicians, with Windows executable and macOS app builds. Identifies which switch port your machine is connected to using LLDP and CDP, discovers mDNS/Bonjour devices, sweeps the local subnet with ARP, scans hosts for open ports, and queries SNMP-enabled devices. No complex network tools required.
+A lightweight desktop network tool for field technicians, with Windows executable and macOS app builds. Reads switch port announcements using LLDP, CDP and FDP, discovers mDNS/Bonjour devices, sweeps the local subnet with ARP, scans hosts for open ports, and queries SNMP-enabled devices. No complex network tools required.
 
 ---
 
 ## 🚀 Features
 
-- **Port ID** listens for LLDP and Cisco CDP together and shows the first usable switch announcement. The switch must advertise on the connected port.
+- **Port ID** listens for LLDP, Cisco CDP and Foundry FDP on the selected adapter. The first usable announcement supplies the whole result. FDP can pass through switches, so confirm the port and advertised IP before use. See [Port ID evidence](docs/port-id.md).
 - **Multi-vendor LLDP support:** tested with TP-Link, Ruckus, UniFi and more
 - **Port ID card layout:** Switch, Port, Protocol, Model, IP and VLAN displayed as live info cards. If the switch also sends a port description or ID, it appears beneath the port
 - **Network adapter picker:** lists your current interfaces each time you open it, with a recommended highlight, and remembers your choice for the session. Scans then stay on that adapter. Choose Auto-detect to let your computer pick the route, for example to reach a host over a VPN
@@ -89,7 +89,7 @@ The SHA-256 check detects corruption. Publisher signing remains a separate step.
 ## ⚙️ Requirements and platform setup
 
 - Windows 10/11, or macOS with a build matching Apple Silicon / Intel.
-- Wired Ethernet connected to a managed switch for LLDP/CDP port identification.
+- Wired Ethernet connected to a managed switch for LLDP, CDP or FDP port identification.
 - For a [PiNT Flow Quick Test](docs/flow/README.md), use an authorised server that accepts two connections. On macOS, select Wi-Fi to test it even with Ethernet attached. Flow works without packet capture.
 - Packet capture access for Port ID, ARP, mDNS capture, PiNT Tap and DHCP scope probing.
 - For SSH and Telnet, see [Opening a terminal from Port ID](#opening-a-terminal-from-port-id).
@@ -130,6 +130,11 @@ when to connect. Desktop sends no credentials.
 - The system option opens macOS Terminal or, on Windows, PuTTY if available,
   then Windows OpenSSH or Telnet. System Telnet needs a client installed.
   Intel Macs and Macs running an earlier macOS always use the system option.
+
+## What's new in 2.0.8
+
+- Port ID recognises Foundry Discovery Protocol. FDP results expire at the advertised hold time and stay in session history.
+- See the [2.0.8 release notes](docs/release-notes-2.0.8.md).
 
 ## What's new in 2.0.7
 
@@ -398,9 +403,10 @@ PiNT-Desktop/
 │   └── Tap.png
 ├── network/              # Network scanners, parsers and queries
 │   ├── __init__.py
-│   ├── scanner.py            # LLDP/CDP packet capture
+│   ├── scanner.py            # LLDP/CDP/FDP packet capture
 │   ├── lldp_parser.py        # LLDP protocol parser
 │   ├── cdp_parser.py         # CDP protocol parser
+│   ├── fdp_parser.py         # Foundry announcements and hold time
 │   ├── mdns_scanner.py       # mDNS / Bonjour discovery; IPs read from packet source
 │   ├── av/                   # Flow AV v1 reference, profiles, supervision and fixtures
 │   ├── flow_av_job.py        # Approved AV client and adapter monitoring
@@ -435,7 +441,7 @@ PiNT-Desktop/
     ├── history.py            # History strips in Monitor and PiNT Tap
     ├── scale_manager.py      # Screen resolution detection and CTk scaling
     ├── interface_picker.py   # Network adapter selection dialog
-    ├── port_tab.py           # Port ID tab (LLDP/CDP + card grid + quick launch)
+    ├── port_tab.py           # Port ID tab (LLDP/CDP/FDP + card grid + quick launch)
     ├── mdns_tab.py           # mDNS browser tab
     ├── ip_tab.py             # IP Info & DHCP tab
     ├── monitor_tab.py        # Port Monitor tab (link speed, packet drops)
@@ -474,6 +480,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v2.0.8](docs/release-notes-2.0.8.md)** | Foundry Discovery Protocol in Port ID |
 | **[v2.0.7](docs/release-notes-2.0.7.md)** | Open SSH and Telnet in PiNT Terminal or remember a system client |
 | **[v2.0.6](docs/release-notes-2.0.6.md)** | More reliable device discovery, Excel exports, Tap comparisons and Flow reports |
 | **[v2.0.5](docs/release-notes-2.0.5.md)** | Stop stalled LAN speed tests and keep valid results on slower links |
@@ -544,6 +551,10 @@ PiNT-Desktop/
 - [x] **v2.0.5** updates the bundled Flow client to enforce Stop and time limits and accept delayed results
 - [x] **v2.0.6** fixes discovery, exports, Tap evidence and Flow source selection and reporting
 - [x] **v2.0.7** opens PiNT Terminal from Port ID and remembers the system client option
+- [x] **v2.0.8** adds FDP to Port ID. Physical switches and live capture in the packaged apps remain untested.
+- [ ] **[v2.0.9 PiNT Listener](docs/listener.md)** introduces passive ARP listening and possible duplicate address warnings, subject to approval.
+- [ ] **[v2.1.0 PiNT Listener](docs/listener.md)** adds traffic graphs and suspected storm alerts for sustained spikes, subject to approval.
+- [ ] **[Further neighbour evidence](docs/port-id.md#future-coverage)** for review only. Assess LLDP-MED, then EDP and SONMP/TDP.
 - [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation
 
 ---

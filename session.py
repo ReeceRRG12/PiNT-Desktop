@@ -11,7 +11,7 @@ class SessionManager:
     """
 
     def __init__(self):
-        self.port_scans  = []   # LLDP/CDP results
+        self.port_scans  = []   # LLDP/CDP/FDP results
         self.ip_snapshots = []  # IP Info results
         self.mdns_scans  = []   # mDNS results
         self.flow_runs = []
@@ -36,8 +36,8 @@ class SessionManager:
     # ── Adding results ────────────────────────────────────────
 
     def add_port_scan(self, device: dict, *, adapter="", observed_at=""):
-        """Log an LLDP/CDP scan result."""
-        # CDP reports a hardware model and a software version. Keep both.
+        """Log an LLDP/CDP/FDP scan result."""
+        # CDP and FDP report a hardware model and a software version. Keep both.
         model = " / ".join(filter(None, (device.get("model"), device.get("description"))))
         entry = {
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),

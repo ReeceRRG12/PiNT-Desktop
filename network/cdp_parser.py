@@ -1,6 +1,11 @@
 import struct
 
 
+# CDP shares its destination with UDLD, VTP and DTP, and its PID with FDP.
+CDP_DESTINATION = bytes.fromhex("01000ccccccc")
+CDP_SNAP = bytes.fromhex("aaaa0300000c2000")
+
+
 def _parse_ipv4_address(value):
     """Read IPv4 from a CDP Address TLV's counted, variable-length entries."""
     if len(value) < 4:
@@ -35,7 +40,7 @@ def parse_cdp(pkt):
     try:
         raw = bytes(pkt)
         # Ethernet and LLC/SNAP are followed by the CDP version and hold time.
-        if len(raw) >= 26 and raw[23] == 0:
+        if len(raw) < 26 or raw[:6] != CDP_DESTINATION or raw[14:22] != CDP_SNAP or not raw[23]:
             return None
         offset = 26
 

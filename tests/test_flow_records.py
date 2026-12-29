@@ -209,6 +209,17 @@ class ExchangeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             exchange.load(self.path)
 
+    def test_fdp_path_evidence_survives_roundtrip_and_respects_redaction(self):
+        self.run.legs[0].context["switch_protocol"] = "FDP"
+        exchange.save_json(self.path, [self.run])
+        loaded, = exchange.load(self.path)
+        self.assertEqual(loaded.legs[0].context["switch_protocol"], "FDP")
+        self.assertIn("FDP", exchange.summary(loaded))
+        self.assertNotIn("FDP", exchange.summary(loaded, redacted=True))
+        self.run.legs[0].context["switch_protocol"] = "mDNS"
+        with self.assertRaises(ValueError):
+            exchange.save_json(self.path, [self.run])
+
     def test_partial_summary_roundtrip(self):
         exchange.save_json(self.path, [self.run])
         saved = self.path.read_text()

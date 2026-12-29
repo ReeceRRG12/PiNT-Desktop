@@ -14,6 +14,7 @@ import psutil
 
 from network import flow_engine as engine
 from network.platform_info import link_state, real_mac
+from network.fdp_parser import remaining_hold
 
 
 def _unicast(ip):
@@ -343,12 +344,18 @@ class Attachment:
             age = (datetime.now(timezone.utc) - datetime.fromisoformat(snap.utc)).total_seconds()
             if (not snap.name or not snap.up or not snap.mac or not snap.addresses or
                     not 0 <= age <= 5 or
-                    data.get('protocol') not in ('LLDP', 'CDP') or
+                    data.get('protocol') not in ('LLDP', 'CDP', 'FDP') or
                     data.get('port') in (None, '', 'Unknown')):
                 return
+            self._wall = time.time()
+            self._fdp_hold = None
+            if data['protocol'] == 'FDP':
+                self._fdp_hold = remaining_hold(data, self._wall)
+                if not self._fdp_hold:
+                    return
+                self._expires_at = data['expires_at']
             self._last = snap
             self._start = self._poll = time.monotonic()
-            self._wall = time.time()
             self._data = dict(switch=data.get('name', ''), switch_port=data['port'],
                               vlan=data.get('vlan'), switch_protocol=data['protocol'],
                               port_observed_utc=snap.utc, port_adapter=snap.name)
@@ -359,7 +366,10 @@ class Attachment:
                 return {}
             now, wall = time.monotonic(), time.time()
             if (not 0 <= now - self._poll <= 5 or not 0 <= wall - self._wall <= 5 or
-                    now - self._start > 90 or changed(self._last, snap) or
+                    now - self._start > 90 or
+                    (self._fdp_hold is not None and
+                     (now - self._start >= self._fdp_hold or wall >= self._expires_at)) or
+                    changed(self._last, snap) or
                     context(self._last, snap)['counter_reset']):
                 self._last = None
                 return {}
