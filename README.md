@@ -1,7 +1,7 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-2.1.0-blue)
+![Source version](https://img.shields.io/badge/source-2.1.1-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20FDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
@@ -16,7 +16,7 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **Multi-vendor LLDP support:** tested with TP-Link, Ruckus, UniFi and more
 - **Port ID card layout:** Switch, Port, Protocol, Model, IP and VLAN displayed as live info cards. If the switch also sends a port description or ID, it appears beneath the port
 - **Network adapter picker:** lists your current interfaces each time you open it, with a recommended highlight, and remembers your choice for the session. Scans then stay on that adapter. Choose Auto-detect to let your computer pick the route, for example to reach a host over a VPN
-- **Quick Launch buttons:** open a switch address in PiNT Terminal for SSH or Telnet, or in your browser for HTTP or HTTPS
+- **Quick Launch buttons:** open a switch address in PiNT Terminal for SSH or Telnet, or in your browser for HTTP or HTTPS. If the switch advertises several, choose one on the IP card
 - **Port Monitor tab:** displays negotiated link speed and duplex; tracks dropped and errored packets since monitoring started for basic cable-test feedback, with a history of each reading and a count of lost links
 - **[PiNT Flow](docs/flow/README.md)** finds advertised Flow servers on the selected adapter and measures LAN upload and download speeds. Choose a limited test for diagnostics or use the separate iPerf3 client and five-minute server.
 - **[AV video path](docs/flow/README.md#av-video-path)** in PiNT Flow checks which DM-NVX-363 settings or custom bitrates fit a proposed path with headroom. Try the offline examples first. Live tests need an authorised maintenance window or isolated network and a compatible AV peer.
@@ -131,6 +131,13 @@ when to connect. Desktop sends no credentials.
 - The system option opens macOS Terminal or, on Windows, PuTTY if available,
   then Windows OpenSSH or Telnet. System Telnet needs a client installed.
   Intel Macs and Macs running an earlier macOS always use the system option.
+
+## What's new in 2.1.1
+
+- Port ID captures in promiscuous mode again, keeps a switch announcement that has one damaged field, and lets you choose between several management addresses.
+- PiNT Listener flags storms that are too fast to capture in full, and keeps finding possible duplicate addresses in long runs. PiNT Tap keeps judging the clock and queriers after this computer drops a packet.
+- SNMP WALK reads large switches and stacks, up to 25,000 rows or five minutes. SSH and Telnet open on Windows PCs whose desktop runs as administrator.
+- See the [2.1.1 release notes](docs/release-notes-2.1.1.md) for every fix and what has not been tested.
 
 ## What's new in 2.1.0
 
@@ -501,6 +508,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v2.1.1](docs/release-notes-2.1.1.md)** | Fixes from a full review: Port ID capture, damaged announcements and several addresses, Listener storms and duplicates, Tap clock results, SNMP WALK limits and Windows terminals |
 | **[v2.1.0](docs/release-notes-2.1.0.md)** | Passive traffic graphs and suspected storm diagnostics in PiNT Listener |
 | **[v2.0.9](docs/release-notes-2.0.9.md)** | PiNT Listener for passive ARP diagnostics and safer discovery results |
 | **[v2.0.8](docs/release-notes-2.0.8.md)** | Foundry Discovery Protocol in Port ID |
@@ -577,6 +585,7 @@ PiNT-Desktop/
 - [x] **v2.0.8** adds FDP to Port ID. Physical switches and live capture in the packaged apps remain untested.
 - [x] **[v2.0.9 PiNT Listener](docs/listener.md)** adds passive ARP listening and possible duplicate address warnings.
 - [x] **[v2.1.0 PiNT Listener](docs/listener.md)** adds passive traffic graphs and configurable suspected storm alerts.
+- [x] **[v2.1.1](docs/release-notes-2.1.1.md)** fixes Port ID, Listener, Tap, SNMP, Flow hold and Windows terminal faults found in a full review.
 - [ ] **[Further neighbour evidence](docs/port-id.md#future-coverage)** for review only. Assess LLDP-MED, then EDP and SONMP/TDP.
 - [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation
 
