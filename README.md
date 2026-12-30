@@ -582,6 +582,24 @@ PiNT-Desktop/
 
 ---
 
+## Contributing
+
+PiNT is an actively developed, open-source toolkit for network engineers.
+Your feedback helps us improve reliability and check Desktop on real equipment.
+
+[Report a bug, share a field result or suggest an improvement](https://github.com/ReeceRRG12/PiNT-Desktop/issues).
+
+- For a bug, include the Desktop version, operating system, device model,
+  steps to reproduce, what you expected and what happened.
+- For a field test, add the date, firmware version, protocol, what you
+  checked and any limits. Tell us what worked as well as what went wrong.
+
+Issues are public. Share a sanitised summary. Leave out secrets, credentials,
+client names, network identifiers, sensitive logs and raw captures.
+
+For a suspected vulnerability, use the contact below to ask how to report
+it privately. Keep sensitive details out of public issues.
+
 ## 📬 Contact
 
 Got questions or feedback? Reach out at **reece@pinetworktools.com**
