@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITES = (
-    "arp_listener listener_ui fdp adapters codebase_review desktop export_regressions "
+    "arp_listener listener_ui listener_traffic fdp adapters codebase_review desktop export_regressions "
     "gui_regressions network_regressions platform_info protocol_regressions protocols "
     "stability_review tap tap_compare tap_incidents tap_qos tap_sequences tap_snapshots "
     "tap_ui tap_watch terminal update_control updates"

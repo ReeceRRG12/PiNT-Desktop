@@ -1,4 +1,4 @@
-"""Standalone passive ARP view. No packet data goes through SessionManager."""
+"""Standalone passive Ethernet and ARP view. No packet data goes through SessionManager."""
 
 from datetime import datetime
 import logging
@@ -10,6 +10,8 @@ from tkinter import filedialog
 import customtkinter as ctk
 
 from gui import theme, widgets
+from gui.listener_traffic import ARP_ONLY, WITH_TRAFFIC, TrafficPane, edit_thresholds
+from network.listener_traffic import Thresholds
 from network.arp_events import CLAIM_SECONDS, redacted_csv
 from network.arp_listener import ArpListener
 
@@ -88,6 +90,9 @@ class ListenerTab:
         self._worker = self._timer = self._report = self._preview = None
         self._discard = False
         self._message = ""
+        self._limits = Thresholds()
+        self._settings = self._traffic_pane = None
+        self._show_traffic = False
         self._view = "Packets"
         self._shown = {view: {} for view in _VIEWS}
         self._parent, self._built = parent, False
@@ -103,8 +108,8 @@ class ListenerTab:
         return self._worker is not None
 
     def _build(self, parent):
-        intro = widgets.description(parent, "Listen for ARP on one adapter. Listener sends no packets "
-                                            "and stays active on other pages.")
+        intro = widgets.description(parent, "Listen on one adapter without sending packets. "
+                                            "Visible traffic cannot establish a loop or network utilisation.")
         top = ctk.CTkFrame(parent, fg_color="transparent")
         top.pack(fill="x", padx=theme.EDGE)
         self._start_btn = widgets.primary_button(top, "Start listening", self._start, width=124)
@@ -113,12 +118,27 @@ class ListenerTab:
         self._stop_btn.pack(side="right", padx=(0, 8))
         self._status = widgets.toolbar_status(top, "")
 
-        stats = ctk.CTkFrame(parent, fg_color="transparent")
+        options = ctk.CTkFrame(parent, fg_color="transparent")
+        options.pack(fill="x", padx=theme.EDGE, pady=(8, 0))
+        self._scope = ctk.CTkLabel(options, text="Next run", font=theme.font(12),
+                                   text_color=theme.FG_DIM, height=26)
+        self._scope.pack(side="left", padx=(0, 8))
+        self._mode = widgets.option_menu(options, (ARP_ONLY, WITH_TRAFFIC), command=self._mode_changed,
+                                         height=32, width=178)
+        self._mode.set(ARP_ONLY)
+        self._mode.pack(side="left")
+        self._threshold_btn = widgets.secondary_button(options, "Thresholds…", self._edit_limits,
+                                                       width=110, height=32)
+        self._threshold_btn.pack(side="left", padx=(8, 0))
+        self._toggle_btn = widgets.secondary_button(options, "Traffic", self._toggle, height=32, width=130)
+        self._toggle_btn.pack(side="right")
+        self._arp_body = ctk.CTkFrame(parent, fg_color="transparent")
+        stats = ctk.CTkFrame(self._arp_body, fg_color="transparent")
         stats.pack(fill="x", padx=theme.EDGE, pady=(12, 14))
 
         # Keep the table and Stop reachable on short displays.
         def fit(event):
-            compact = event.height < theme.px(440)
+            compact = event.height < theme.px(495)
             if compact and intro.winfo_manager():
                 intro.pack_forget()
                 stats.pack_configure(pady=(5, 6))
@@ -142,7 +162,7 @@ class ListenerTab:
             rate.pack(fill="x", padx=14, pady=(0, 9))
             self._numbers.append((number, rate))
 
-        nav = ctk.CTkFrame(parent, fg_color="transparent")
+        nav = ctk.CTkFrame(self._arp_body, fg_color="transparent")
         nav.pack(fill="x", padx=theme.EDGE)
         self._buttons, self._tables = {}, {}
         for i, (view, columns) in enumerate(_VIEWS.items()):
@@ -150,12 +170,12 @@ class ListenerTab:
                                            width=186 if i == 2 else 94, height=32)
             btn.pack(side="left", padx=(0, 6))
             self._buttons[view] = btn
-            tree, frame = widgets.results_tree(parent, columns, _EMPTY[i])
+            tree, frame = widgets.results_tree(self._arp_body, columns, _EMPTY[i])
             self._tables[view] = tree, frame
-        self._hint = ctk.CTkLabel(parent, anchor="w", justify="left", font=theme.font(12),
+        self._hint = ctk.CTkLabel(self._arp_body, anchor="w", justify="left", font=theme.font(12),
                                   text_color=theme.FG_DIM, height=20, text="")
         self._hint.pack(fill="x", padx=theme.EDGE, pady=(6, 8))
-        widgets.wrap_to(self._hint, parent, 2 * theme.EDGE)
+        widgets.wrap_to(self._hint, self._arp_body, 2 * theme.EDGE)
         bottom = ctk.CTkFrame(parent, fg_color="transparent")
         bottom.pack(side="bottom", fill="x", padx=theme.EDGE, pady=(10, 0))
         self._export_btn = widgets.secondary_button(bottom, "Preview redacted CSV", self._export, width=158)
@@ -166,7 +186,56 @@ class ListenerTab:
                                      height=20, justify="left", anchor="w")
         self._quality.pack(side="left", fill="x", expand=True)
         widgets.wrap_to(self._quality, bottom, 262)
+        self._arp_body.pack(fill="both", expand=True)
         self._select("Packets")
+
+    def _mode_changed(self, mode):
+        if not self.busy:
+            self._render()
+
+    def _close_settings(self):
+        if self._settings is not None:
+            self._settings.destroy()
+            self._settings = None
+
+    def _edit_limits(self):
+        if self.busy or self._settings or self._mode.get() != WITH_TRAFFIC:
+            return
+
+        def accept(limits):
+            self._limits = limits
+            self._close_settings()
+
+        self._settings = edit_thresholds(self._root, self._limits, accept, self._close_settings)
+
+    def _toggle(self):
+        if self._report and self._report.traffic:
+            self._show_traffic = not self._show_traffic
+            self._render()
+
+    def _render_mode(self, r):
+        traffic = r.traffic if r else None
+        self._scope.configure(text="Capture" if self.busy else "Next run")
+        self._mode.configure(state="disabled" if self.busy else "normal")
+        enabled = not self.busy and self._mode.get() == WITH_TRAFFIC
+        self._threshold_btn.configure(state="normal" if enabled else "disabled")
+        active = sum(e.end is None for e in traffic.incidents) if traffic else 0
+        show = self._show_traffic and traffic is not None
+        label = "Show ARP" if show else f"Suspected storm ({active})" if active else "Show traffic"
+        self._toggle_btn.configure(state="normal" if traffic else "disabled", text=label,
+                                   text_color=theme.WARNING if active and not show else theme.FG)
+        if show:
+            if self._traffic_pane is None:
+                self._traffic_pane = TrafficPane(self._parent)
+            if not self._traffic_pane.frame.winfo_manager():
+                self._arp_body.pack_forget()
+                self._traffic_pane.frame.pack(fill="both", expand=True, padx=theme.EDGE, pady=(6, 0))
+            self._traffic_pane.render(r)
+        else:
+            if self._traffic_pane and self._traffic_pane.frame.winfo_manager():
+                self._traffic_pane.frame.pack_forget()
+                self._arp_body.pack(fill="both", expand=True)
+            self._update_table()
 
     def _select(self, view):
         self._tables[self._view][1].pack_forget()
@@ -195,11 +264,15 @@ class ListenerTab:
 
     def _start(self):
         iface = self._state.selected_iface
-        if self.busy or not iface:
+        if self.busy or not iface or self._settings:
             return
         self._clear()
+        self._show_traffic = self._mode.get() == WITH_TRAFFIC
         identity = getattr(self._state, "capture_identity", None)
-        worker = self._worker = ArpListener(iface, identity) if identity else ArpListener(iface)
+        options = {"traffic": self._limits} if self._show_traffic else {}
+        if identity:
+            options["identity"] = identity
+        worker = self._worker = ArpListener(iface, **options)
         try:
             worker.start()
         except RuntimeError as exc:
@@ -216,6 +289,10 @@ class ListenerTab:
 
     def _clear(self):
         self._dismiss()
+        self._close_settings()
+        self._show_traffic = False
+        if self._traffic_pane:
+            self._traffic_pane.clear()
         self._report, self._message = None, ""
         for tree, _ in self._tables.values():
             if tree.get_children():
@@ -229,6 +306,7 @@ class ListenerTab:
 
     def on_interface_changed(self):
         if self._built:
+            self._mode.set(ARP_ONLY)
             self._clear()
 
     def _tick(self, worker):
@@ -239,7 +317,9 @@ class ListenerTab:
             self._timer = None
         finished = not worker.running and not worker.closing
         if not self._discard:
-            self._report = worker.report()
+            previous, self._report = self._report, worker.report()
+            if previous and self._report is None and self._traffic_pane:
+                self._traffic_pane.clear()
         if finished:
             if not self._discard:
                 self._message = worker.message
@@ -260,7 +340,7 @@ class ListenerTab:
         self._start_btn.configure(state="normal" if iface and not self.busy else "disabled")
         self._stop_btn.configure(state="normal" if running else "disabled")
         self._clear_btn.configure(state="normal" if not self.busy and (r or self._message) else "disabled")
-        self._export_btn.configure(state="normal" if not self.busy and r and r.events else "disabled")
+        self._export_btn.configure(state="normal" if self._exportable() else "disabled")
         if self._message:
             status = self._message
         elif worker and not running:
@@ -268,7 +348,7 @@ class ListenerTab:
         elif worker:
             status = "Listening" if r else "Opening selected adapter…"
         elif r:
-            status = "Stopped"
+            status = "Stopped · ARP + traffic" if r.traffic else "Stopped · ARP only"
         elif iface:
             status = "Ready. Listening continues on other pages."
         else:
@@ -287,6 +367,8 @@ class ListenerTab:
             text=f"Possible duplicates ({conflicts})", text_color=theme.WARNING if conflicts else theme.FG)
         quality = []
         if r:
+            if r.traffic and self._show_traffic:
+                quality.append("This adapter only. High rates alone cannot prove a loop.")
             quality.append(f"Capture drops {r.drops if r.drops is not None else 'unknown'}")
             if any(e.estimated for e in r.events):
                 quality.append("~ receipt time, excluded from claims")
@@ -297,7 +379,11 @@ class ListenerTab:
             if r.evictions:
                 quality.append(f"{r.evictions:,} claims or warnings removed")
         self._quality.configure(text="  ·  ".join(quality) if quality else "Separate from session exports.")
-        self._update_table()
+        self._render_mode(r)
+
+    def _exportable(self):
+        r = self._report
+        return bool(not self.busy and r and (r.events or r.traffic and (r.traffic.windows or r.traffic.partial)))
 
     def _dismiss(self):
         if self._preview:
@@ -305,7 +391,7 @@ class ListenerTab:
             self._preview = None
 
     def _export(self):
-        if self.busy or not self._report or not self._report.events or self._preview:
+        if not self._exportable() or self._preview:
             return
         text = redacted_csv(self._report)
         win = self._preview = ctk.CTkToplevel(self._root)
@@ -331,7 +417,7 @@ class ListenerTab:
     def _save(self, win, text):
         if self._preview is not win:
             return
-        path = filedialog.asksaveasfilename(parent=win, title="Save redacted ARP observations",
+        path = filedialog.asksaveasfilename(parent=win, title="Save redacted Listener observations",
                                            initialfile="PiNT-listener-redacted.csv",
                                            filetypes=[("CSV", "*.csv")], defaultextension=".csv")
         if path and self._preview is win:
@@ -359,4 +445,7 @@ class ListenerTab:
             self._root.after_cancel(self._timer)
             self._timer = None
         self._dismiss()
+        self._close_settings()
+        if self._traffic_pane:
+            self._traffic_pane.clear()
         self.stop_workers()

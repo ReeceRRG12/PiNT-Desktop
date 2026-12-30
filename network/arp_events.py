@@ -8,6 +8,8 @@ from ipaddress import IPv4Address
 import struct
 from typing import NamedTuple
 
+from network.listener_traffic import TrafficReport, write_traffic
+
 
 MAX_EVENTS = 256
 MAX_SENDERS = 256
@@ -104,6 +106,7 @@ class Report:
     malformed: int
     evictions: int
     drops: int | None
+    traffic: TrafficReport | None = None
 
     def rate(self, count):
         return count / self.elapsed if self.elapsed > 0 else 0.0
@@ -118,6 +121,7 @@ class Observations:
 
     def __init__(self, interface, started, wall_start):
         self.interface, self.started, self.wall_start = interface, started, wall_start
+        self.traffic = None
         self.events = deque(maxlen=MAX_EVENTS)
         self._counts = [0, 0]
         self._senders = {}
@@ -167,14 +171,15 @@ class Observations:
             self._claims.popitem(last=False)
             self.evictions += 1
 
-    def report(self, now, drops):
+    def report(self, now, drops, *, stopped=False):
         senders = [Sender(mac, *counts) for mac, counts in self._senders.items()]
         if any(self._other):
             senders.append(Sender("", *self._other))
         # Retain a bounded history of possible conflicts seen during this run.
         return Report(self.interface, self.started, self.wall_start, max(0, now - self.started),
                       *self._counts, tuple(senders), tuple(reversed(self.events)),
-                      tuple(reversed(self._conflicts.values())), self.malformed, self.evictions, drops)
+                      tuple(reversed(self._conflicts.values())), self.malformed, self.evictions, drops,
+                      self.traffic.report(now, stopped) if self.traffic else None)
 
 
 def redacted_csv(report):
@@ -219,4 +224,6 @@ def redacted_csv(report):
     for c in report.conflicts:
         write([alias("IP", c.address), stack(c.tags), alias("MAC", c.first_mac),
                seconds(c.first_at), alias("MAC", c.second_mac), seconds(c.second_at)])
+    if report.traffic is not None:
+        write_traffic(report.traffic, write, seconds, lambda mac: alias("MAC", mac))
     return buf.getvalue()

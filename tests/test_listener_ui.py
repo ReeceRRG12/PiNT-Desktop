@@ -43,6 +43,9 @@ class ListenerPageTests(unittest.TestCase):
         tab._numbers = [(Mock(), Mock()) for _ in range(3)]
         tab._start_btn, tab._stop_btn, tab._clear_btn, tab._export_btn = Mock(), Mock(), Mock(), Mock()
         tab._status, tab._hint, tab._quality = Mock(), Mock(), Mock()
+        tab._scope = Mock()
+        tab._arp_body, tab._mode, tab._threshold_btn, tab._toggle_btn = Mock(), Mock(), Mock(), Mock()
+        tab._mode.get.return_value = ui.ARP_ONLY
 
     def start(self):
         self.state.selected_iface = "fixture-id"
@@ -220,6 +223,104 @@ class ListenerPageTests(unittest.TestCase):
                         for dy in (0, sidebar._row // 2, sidebar._row - 1):
                             self.assertEqual(sidebar._page_at(y + dy), key)
                             self.assertLess(y + dy, sidebar.winfo_height())
+
+    @patch.object(ui, "TrafficPane")
+    def test_traffic_requires_opt_in_and_one_worker_for_both_views(self, pane_type):
+        from network.listener_traffic import Traffic
+        from test_listener_traffic import MULTICAST
+
+        self.state.selected_iface = "fixture"
+        self.state.capture_identity = ("02:00:00:00:00:01", 7)
+        self.tab._mode.get.return_value = ui.WITH_TRAFFIC
+        self.tab._mode_changed(ui.WITH_TRAFFIC)
+        self.factory.assert_not_called()
+        self.tab._threshold_btn.configure.assert_called_with(state="normal")
+        self.tab._limits = ui.Thresholds(pps=2, bps=0, share=0, minimum=2, seconds=2)
+        data = Observations("Fixture", 0, 1800000000)
+        data.traffic = Traffic(0, self.tab._limits)
+        for second in (1, 2):
+            for _ in range(3):
+                data.traffic.add(MULTICAST, 1200)
+            data.traffic.sample(second, 0)
+        self.worker.report.return_value = result = data.report(2, 0)
+        pane_type.return_value.frame.winfo_manager.return_value = ""
+        self.tab._start()
+        self.factory.assert_called_once_with("fixture", identity=self.state.capture_identity, traffic=self.tab._limits)
+        self.tab._mode.configure.assert_called_with(state="disabled")
+        self.tab._threshold_btn.configure.assert_called_with(state="disabled")
+        pane_type.return_value.render.assert_called_with(result)
+        self.tab._toggle()
+        self.assertIn("Suspected storm", self.tab._toggle_btn.configure.call_args.kwargs["text"])
+        self.tab._toggle()
+        self.assertEqual(self.factory.call_count, 1)
+        self.assertFalse(self.tab._exportable())
+        self.tab._stop()
+        self.assertFalse(result.events)
+        self.assertTrue(self.tab._exportable())
+        self.assertIn("Multicast", redacted_csv(result))
+        self.tab.on_interface_changed()
+        self.tab._mode.set.assert_called_with(ui.ARP_ONLY)
+        self.assertIsNone(self.tab._report)
+        self.assertFalse(self.tab._exportable())
+        pane_type.return_value.clear.assert_called()
+
+    @patch.object(ui, "edit_thresholds")
+    def test_limits_apply_only_before_start_and_dismiss_on_adapter_change(self, edit):
+        self.state.selected_iface = "fixture"
+        self.tab._edit_limits()
+        edit.assert_not_called()
+        self.tab._mode.get.return_value = ui.WITH_TRAFFIC
+        self.tab._edit_limits()
+        self.tab._start()
+        self.factory.assert_not_called()
+        limits = ui.Thresholds(pps=400)
+        edit.call_args.args[2](limits)
+        self.assertEqual(self.tab._limits, limits)
+        self.assertIsNone(self.tab._settings)
+        self.tab._edit_limits()
+        self.tab.on_interface_changed()
+        self.assertIsNone(self.tab._settings)
+        self.assertEqual(edit.return_value.destroy.call_count, 2)
+
+    def test_actual_application_route_opens_listener_without_starting(self):
+        app = PiNTApp.__new__(PiNTApp)
+        app.root, app._listener_tab, app._state = self.root, self.tab, self.state
+        app._rail, app._page_title, app._adapter, app._flow_tab = Mock(), Mock(), Mock(), Mock()
+        app._active_panel, app._panels = "port", {"port": Mock(), "listener": Mock()}
+        app._stop_title, app._flow_status = Mock(), Mock()
+        with patch("pint.get_iface_display", return_value="Fixture"), patch("pint.motion.animate"), \
+                patch.object(self.tab, "on_show", wraps=self.tab.on_show) as show:
+            app._navigate("listener")
+            show.assert_called_once()
+            app._rail.select.assert_called_once_with("listener")
+            app._panels["listener"].tkraise.assert_called_once()
+            app._panels["port"].place_forget.assert_called_once()
+            self.factory.assert_not_called()
+
+    def test_readable_incidents_and_distinct_gap_marks(self):
+        from gui import listener_traffic as view
+        from network.listener_traffic import Traffic
+        from test_listener_traffic import BROADCAST
+
+        data = Observations("Fixture", 20, 1800000000)
+        data.traffic = Traffic(20, ui.Thresholds(pps=2, bps=0, share=0, minimum=2, seconds=2))
+        for t, drops in ((21, 0), (22, 0), (23, None), (28, 0)):
+            for _ in range(3):
+                data.traffic.add(BROADCAST, 64)
+            data.traffic.sample(t, drops)
+        report = data.report(28, None)
+        text = view.incidents(report)
+        for label in ("Broadcast", "Fixture", "Unresolved", "+2.0 s", "2 packets/s", "1,536 bits/s",
+                      "100.0%", "Baseline", "interrupted", "02:00:00:00:00:01 (3)"):
+            self.assertIn(label, text)
+        canvas = Mock()
+        canvas.winfo_width.return_value = 660
+        with patch.object(view.theme, "px", side_effect=lambda x: x), \
+                patch.object(view.theme, "tk_font", return_value="TkDefaultFont"):
+            view.graph(canvas, report.traffic.windows)
+        bars = [c for c in canvas.create_rectangle.call_args_list if c.kwargs["fill"] == view.COLOURS[0]]
+        self.assertEqual(len(bars), 6)  # Both charts show three observed intervals. The gap stays blank.
+        self.assertEqual(canvas.create_line.call_count, 10)
 
     def test_navigation_and_app_shutdown(self):
         self.assertEqual(_NAMES["listener"], PiNTApp.PAGE_TITLES["listener"])

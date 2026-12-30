@@ -14,7 +14,8 @@ from unittest.mock import Mock, patch
 from network import adapters
 from network.arp_events import (HEADER_BYTES, MAX_CLAIMS, MAX_CONFLICTS, MAX_EVENTS, MAX_SENDERS,
                                 Observations, decode, redacted_csv)
-from network.arp_listener import ARP_FILTER, ArpListener
+from network.arp_listener import ARP_FILTER, VISIBLE_FILTER, ArpListener
+from network.listener_traffic import Thresholds
 from network.capture import AdapterError
 from network.flow_path import Snapshot
 
@@ -77,6 +78,8 @@ class PacketTests(unittest.TestCase):
             self.skipTest("No offline pcap filter API")
         program = compile_filter(ARP_FILTER, linktype=1)
         self.addCleanup(free_filter, program)
+        visible = compile_filter(VISIBLE_FILTER, linktype=1)
+        self.addCleanup(free_filter, visible)
         for data, expected in ((frame(), True), (frame(tags=TAG), True), (frame(tags=DOUBLE), True),
                                (frame(tags=DOUBLE+TAG), False), (bytes(60), False),
                                (frame()[:12] + b"\x08\x00" + bytes(36), False)):
@@ -84,6 +87,7 @@ class PacketTests(unittest.TestCase):
             header.len = header.caplen = len(data)
             self.assertEqual(bool(apply(ctypes.byref(program), ctypes.byref(header),
                                         ctypes.create_string_buffer(data))), expected)
+            self.assertTrue(apply(ctypes.byref(visible), ctypes.byref(header), ctypes.create_string_buffer(data)))
 
 
 class EvidenceTests(unittest.TestCase):
@@ -380,7 +384,45 @@ class WorkerTests(unittest.TestCase):
         r = self.worker.report()
         self.assertEqual((r.elapsed, r.drops, r.interface), (3, 3, "wired"))
         self.assertEqual([e.at for e in r.events], [101.8, 100.75])
+        self.assertIsNone(r.traffic)
         self.assertFalse(r.conflicts)  # Local drops break the inference window.
+
+    def test_opt_in_traffic_shares_one_passive_handle_and_arp_evidence(self):
+        self.worker = ArpListener("device-id", traffic=Thresholds())
+
+        def ready(*_):
+            self.now.return_value += 0.5
+            if self.now.return_value >= 102.5:
+                self.worker.stop()
+            return [self.sock]
+
+        self.sock.select.side_effect = ready
+        self.read.side_effect = [
+            [(frame(tags=DOUBLE), 64, 100.4), (bytes(50), 1500, 100.4)],
+            [(frame(mac=B, tags=DOUBLE), 64, 100.9)],
+            [(frame(dest="01:00:5e:00:00:01"), 128, 101.5)],
+            [(bytes(50), 300, 102)],
+        ]
+        self.worker._run()
+        self.open.assert_called_once_with(self.a, VISIBLE_FILTER)
+        self.sock.close.assert_called_once()
+        self.read.assert_called_with(self.sock, prefix=50)
+        r = self.worker.report()
+        self.assertEqual((r.requests, r.malformed, len(r.conflicts)), (3, 0, 1))
+        self.assertEqual([row.size for row in r.traffic.windows[0].readings], [64, 0, 1500])
+        self.assertEqual([row.size for row in r.traffic.windows[1].readings], [64, 128, 0])
+        self.assertEqual(r.traffic.partial.readings[2].size, 300)
+        self.assertEqual(r.traffic.incomplete, 0)
+
+    def test_opt_in_traffic_discarded_on_identity_change(self):
+        self.worker = ArpListener("device-id", traffic=Thresholds())
+        self.snap.side_effect = [self.link, self.link, replace(self.link, name="replacement")]
+        self.sock.select.return_value = [self.sock]
+        self.now.side_effect = [100, 100.1, 100.1, 101.2, 101.3]
+        self.read.return_value = [(frame(), 64, 100.1)]
+        self.worker._run()
+        self.assertIsNone(self.worker.report())
+        self.sock.close.assert_called_once()
 
     def test_cached_and_selected_identity_checked_before_and_after_open(self):
         self.a.mac = A

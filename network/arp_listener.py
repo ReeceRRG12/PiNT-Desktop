@@ -1,4 +1,4 @@
-"""PiNT Listener. One explicit, receive-only ARP capture per run."""
+"""PiNT Listener. One explicit, receive-only Ethernet capture per run."""
 
 import socket
 import sys
@@ -8,6 +8,7 @@ from network import adapters
 from network.arp_events import HEADER_BYTES, Observations, decode
 from network.capture import AdapterError
 from network.flow_path import snapshot
+from network.listener_traffic import Traffic
 from network.tap_listener import Worker
 
 
@@ -36,6 +37,7 @@ ARP_FILTER = (
     "(ether[16:2] = 0x0806 or "
     "((ether[16:2] = 0x8100 or ether[16:2] = 0x88a8) and ether[20:2] = 0x0806)))"
 )
+VISIBLE_FILTER = "greater 0"  # Match every Ethernet length. No group joins or sends.
 _LOST = "The selected adapter changed or lost its link. Check the adapter, then press Start."
 
 
@@ -45,9 +47,12 @@ class ArpListener(Worker):
     filter = ARP_FILTER
     thread_name = "PiNT Listener"
 
-    def __init__(self, iface, identity=None):
+    def __init__(self, iface, identity=None, *, traffic=None):
         super().__init__(iface)
         self._identity = identity
+        self._limits = traffic
+        if traffic is not None:
+            self.filter = VISIBLE_FILTER
         self._observations = None
         self._sampled_drops = False
 
@@ -100,6 +105,8 @@ class ArpListener(Worker):
                 return
             self.track = self.journal.begin("arp", link, start, count)
             self._observations = Observations(link[0], start, wall)
+            if self._limits is not None:
+                self._observations.traffic = Traffic(start, self._limits)
         check_at = start + 1
         processed = 0
         while not self._stop.is_set():
@@ -113,19 +120,20 @@ class ArpListener(Worker):
                 self._stop.wait(0.01)  # Also bound retries on an immediately empty select.
                 continue
             before = processed
-            for data, _, stamp in adapters.frames(sock, prefix=HEADER_BYTES):
+            for data, original, stamp in adapters.frames(sock, prefix=HEADER_BYTES):
                 if self._stop.is_set():
                     return
                 now = monotonic()
                 if now >= check_at:
                     self._poll(link, sock)
                     check_at = now + 1
-                packet = decode(data)
-                at, estimated = packet_time(stamp, start, wall, now, time())
                 with self._lock:
                     if self._ended is not None:
                         return
-                    self._observations.add(packet, at, estimated=estimated)
+                    traffic = self._observations.traffic
+                    if traffic is None or traffic.add(data, original) == "ARP":
+                        at, estimated = packet_time(stamp, start, wall, now, time())
+                        self._observations.add(decode(data), at, estimated=estimated)
                 # Yield even under a continuously readable capture handle.
                 processed += 1
                 if processed % 128 == 0 and self._stop.wait(0.01):
@@ -138,7 +146,12 @@ class ArpListener(Worker):
         count = adapters.missed(sock)
         with self._lock:
             if self._ended is None:
-                delta = self.track.poll(monotonic(), count)
+                now = monotonic()
+                delta = self.track.poll(now, count)
+                traffic = self._observations.traffic
+                if traffic is not None:
+                    reset = count is not None and self._last_counter is not None and count < self._last_counter
+                    traffic.sample(now, delta, reset=reset)
                 if delta or (delta is None and self._last_counter is not None):
                     self._observations.gap()
                 self._last_counter = count
@@ -151,4 +164,4 @@ class ArpListener(Worker):
             end = monotonic() if self._ended is None else self._ended
             # A single counter at startup cannot establish zero drops.
             drops = self.track.drops if self._sampled_drops else None
-            return self._observations.report(end, drops)
+            return self._observations.report(end, drops, stopped=self._ended is not None)
