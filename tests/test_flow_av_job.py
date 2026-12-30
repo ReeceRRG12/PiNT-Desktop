@@ -6,6 +6,7 @@ import errno
 import json
 import os
 import ssl
+import subprocess
 import unittest
 from unittest.mock import Mock, patch
 
@@ -299,6 +300,22 @@ class JobTests(unittest.TestCase):
                 if stage == "connect":
                     sock.bind.assert_called_once_with((LINK.local_ip, 0))
                     sock.connect_ex.assert_called_once()
+
+    def test_stop_is_clean_when_iperf3_exits_just_before_the_forced_stop(self):
+        child, group = Mock(pid=4321), Mock(side_effect=[None, PermissionError(1, "Operation not permitted")])
+        child.wait.side_effect = subprocess.TimeoutExpired("iperf3", 0.4)
+        child.poll.side_effect = lambda: 1 if group.call_count == 2 else None
+        proc = process.Managed(["example"], Mock(), limit=1024)
+        proc.child, proc.readers = child, [Mock()]
+        proc.readers[0].is_alive.return_value = False
+        with patch.object(flow_engine.os, "name", "posix"), patch.object(
+                flow_engine.os, "killpg", group, create=True), patch.object(
+                flow_engine.signal, "SIGKILL", 9, create=True):
+            proc.stop()
+        self.assertEqual(group.call_count, 2)
+        child.kill.assert_not_called()
+        proc.readers[0].join.assert_called_once()
+        child.stderr.close.assert_called_once()
 
     def test_stop_drains_reader_and_closes_unstarted_pipe_after_partial_launch(self):
         child = Mock()

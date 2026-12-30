@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import psutil
 
@@ -54,6 +54,60 @@ class WindowsStopTests(unittest.TestCase):
                 outcome = engine.run(["iperf3.exe"], stop, 5, None)
             self.assertEqual((outcome.status, outcome.message), ("cancelled", "Stopped."))
             close_job.assert_called_once_with()
+
+
+class GroupStopTests(unittest.TestCase):
+    """iPerf3 can exit by itself between the 0.4 second wait and the forced stop."""
+
+    def stop(self, error, running=False):
+        """Press Stop on a stand-in process whose group refuses the forced stop."""
+        stop, group = threading.Event(), Mock(side_effect=[None, error])
+        process = Mock(pid=4321, stdout=io.BytesIO(), stderr=io.BytesIO(), returncode=1)
+        process.wait.side_effect = [subprocess.TimeoutExpired("iperf3", 0.4), None]
+
+        def poll():
+            stop.set()
+            finished = process.kill.called if running else group.call_count == 2
+            return 1 if finished else None
+        process.poll = poll
+        with patch.object(engine.os, "name", "posix"), patch.object(
+                engine.os, "killpg", group, create=True), patch.object(
+                signal, "SIGKILL", 9, create=True), patch.object(
+                engine, "offline", return_value=False), patch.object(
+                subprocess, "Popen", return_value=process):
+            outcome = engine.run(["iperf3"], stop, 5, None)
+        self.assertEqual(group.call_args_list, [call(4321, signal.SIGINT), call(4321, 9)])
+        self.assertEqual((outcome.status, outcome.message), ("cancelled", "Stopped."))
+        return process
+
+    def test_exit_just_before_the_forced_stop_is_still_cancelled(self):
+        for error in (ProcessLookupError(3, "No such process"),
+                      PermissionError(1, "Operation not permitted")):
+            with self.subTest(error=error):
+                self.stop(error).kill.assert_not_called()
+
+    def test_refused_group_still_stops_a_running_process(self):
+        process = self.stop(PermissionError(1, "Operation not permitted"), running=True)
+        process.kill.assert_called_once_with()
+        process.wait.assert_called_with(timeout=1)
+
+    @unittest.skipIf(os.name == "nt", "Windows stops a job, not a process group.")
+    def test_real_process_that_has_just_exited_is_collected(self):
+        with subprocess.Popen(script("pass"), start_new_session=True) as child:
+            deadline = time.monotonic() + 5
+            while psutil.Process(child.pid).status() != psutil.STATUS_ZOMBIE:
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+            checks = []
+
+            def poll():
+                checks.append(True)
+                return None if len(checks) == 1 else child.poll()
+            late = Mock(pid=child.pid, poll=poll)
+            late.wait.side_effect = subprocess.TimeoutExpired("iperf3", 0.4)
+            engine._shutdown(late, None)
+            self.assertEqual(child.returncode, 0)
+            late.kill.assert_not_called()
 
 
 class CommandTests(unittest.TestCase):

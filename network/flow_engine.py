@@ -315,8 +315,8 @@ def _shutdown(process, close_job):
     elif os.name != "nt":
         try:
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        except (ProcessLookupError, PermissionError):
+            pass  # macOS refuses a group that has only just exited. Anything still running is stopped below.
     if process.poll() is None:
         process.kill()
         process.wait(timeout=1)
