@@ -4,6 +4,9 @@
 remains the default. Choose broader observation explicitly before starting
 to see [traffic graphs and suspected storm diagnostics](#visible-traffic-in-210).
 
+**Desktop 2.1.1** also flags a storm that is too fast to capture in full,
+and keeps checking for duplicate addresses during long runs.
+
 ## Passive ARP in 2.0.9
 
 Open **Diagnose → PiNT Listener**. Use **Change** to select one connected
@@ -47,8 +50,10 @@ into the session workbook.
 Click a column to keep that sort as new rows arrive. A **~** beside a time
 marks a receipt estimate. Missing or implausible timestamps and clock shifts
 can cause this. Those packets still count towards rates but cannot establish
-a competing claim. Estimated times, detected drops and counter resets break
-the comparison window. Earlier warnings remain visible. Priority tags with
+a competing claim. Listener realigns the computer's clocks about once a second,
+so ordinary drift does not matter. Estimated times, a corrected clock, a sleep,
+detected drops and counter resets break the comparison window. Earlier warnings
+remain visible. Priority tags with
 VLAN ID zero stay on packet rows but contribute no VLAN to the comparison.
 Other VLAN IDs keep their order and separate claims.
 
@@ -124,8 +129,10 @@ that is 48,000 observed broadcast bits/s.
   available. Listener does not inspect application contents or identify
   a device owner.
 - A stripe marks incomplete evidence. Local drops, unknown or reset drop
-  counters, short Ethernet headers and lower-bound lengths prevent a
-  decision. When the original length is unavailable, only the available
+  counters, short Ethernet headers and lower-bound lengths make the rates in
+  that interval a minimum. Missing packets can hide a storm but never invent
+  one, so the interval can start or continue an alert. It cannot end one or
+  join the baseline. When the original length is unavailable, only the available
   bytes count. Intervals longer than 2.5 seconds are timing gaps and stay
   blank in the graphs. Listener never fills a missing sample with zero or
   extrapolates missing packets. There is no application packet queue.
@@ -148,16 +155,21 @@ checked with synthetic traffic.
 | Sustained and recovery time | 5 s | Required separately for detection and recovery |
 
 Broadcast and multicast are evaluated independently. A class must reach
-the packet minimum and at least one enabled limit in each complete interval
-for the selected duration and at least two intervals. Set an individual
-rate or share to zero to disable it. At least one must remain enabled.
+the packet minimum and at least one enabled limit in each interval for the
+selected duration and at least two intervals. For the share, every packet
+dropped by this computer counts as another class, and an unknown number of
+drops rules the share out. Set an individual rate or share to zero to
+disable it. At least one must remain enabled.
 
 **Suspected storm** records the adapter, class, start, detection time,
 measurements, limits met at detection, baseline, sources and evidence
-quality. One episode stays open until all enabled measures fall below 80%
-of their limits for the same duration and at least two complete intervals.
-A complete empty interval counts as quiet. Incomplete evidence breaks both
-timers. An open incident stays unresolved through gaps and at Stop. The two
+quality. An alert confirmed while packets were being dropped gives its rates
+as *at least* and names the reason. One episode stays open until all enabled
+measures fall below 80% of their limits for the same duration and at least
+two complete intervals. A complete empty interval counts as quiet. A timing
+gap breaks both timers. Any other incomplete interval breaks the recovery
+timer, and the detection timer too when it stays below the limits. An open
+incident stays unresolved through gaps and at Stop. The two
 classes can each have one open incident. The last 32 recovered incidents
 are retained alongside them.
 

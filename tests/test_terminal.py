@@ -229,7 +229,7 @@ class WindowsProcessTests(unittest.TestCase):
         api.elevated = Mock()
         args = [EXE, "--connect", "ssh", SCOPED]
         with patch("gui.windows_terminal._Windows", return_value=api):
-            for elevated, same in ((True, True), (False, False)):
+            for elevated, same in ((True, False), (False, False)):
                 api.elevated.side_effect = [True, elevated]
                 api.same_user.return_value = same
                 with self.assertRaisesRegex(RuntimeError, "administrator"):
@@ -250,6 +250,28 @@ class WindowsProcessTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "administrator"):
                     windows.start(args, {})
             popen.assert_not_called()
+
+    @patch("subprocess.Popen")
+    def test_elevated_desktop_opens_the_client_directly(self, popen):
+        # User Account Control is off, or this is the built-in Administrator. There is no standard token.
+        api = windows._Windows.__new__(windows._Windows)
+        api.kernel, api.security = Mock(), Mock()
+        api.desktop_token, api.same_user = Mock(return_value=123), Mock(return_value=True)
+        api.elevated = Mock(return_value=True)
+        args = [EXE, "--connect", "ssh", ADDRESS]
+        with patch("gui.windows_terminal._Windows", return_value=api):
+            windows.start(args, {})
+            popen.assert_called_once_with(args)
+            with patch("subprocess.CREATE_NEW_CONSOLE", 16, create=True):
+                windows.start(["ssh.exe", ADDRESS], {}, console=True)
+            popen.assert_called_with(["ssh.exe", ADDRESS], creationflags=16)
+            bundle = r"C:\Temp\_MEI"
+            with patch.object(sys, "_MEIPASS", bundle, create=True):
+                windows.start(args, {"PATH": "clean"})
+            popen.assert_called_with(args, env={"PATH": "clean"})
+            self.assertEqual(api.kernel.SetDllDirectoryW.call_args_list, [call(None), call(bundle)])
+        api.security.CreateProcessWithTokenW.assert_not_called()
+        self.assertEqual(api.kernel.CloseHandle.call_args_list, [call(123)] * 3)
 
 
 class PortActions(unittest.TestCase):

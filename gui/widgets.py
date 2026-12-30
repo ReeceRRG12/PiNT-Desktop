@@ -703,7 +703,7 @@ class Table(ttk.Treeview):
 
     def insert(self, *args, **options):
         row = super().insert(*args, **options)
-        self._tell()
+        self._empty.place_forget()  # Asking for the rows each time would take seconds in a long table.
         return row
 
     def delete(self, *rows):
@@ -734,8 +734,7 @@ def _sort_rows(tree, column, descending):
     rows = sorted(tree.get_children(""),
                   key=lambda item: _sort_key(tree.set(item, column)),
                   reverse=descending)
-    for index, item in enumerate(rows):
-        tree.move(item, "", index)
+    tree.set_children("", *rows)
 
 
 def _sort_tree(tree, column, descending=False):

@@ -1,6 +1,8 @@
+from collections import defaultdict
 import struct
 
-from network.discovery import counted_addresses, payload_offset
+from network.discovery import (counted_addresses, first_line, payload_offset, readable,
+                               set_addresses, settle)
 
 
 # CDP shares its destination with UDLD, VTP and DTP, and its PID with FDP.
@@ -9,6 +11,7 @@ CDP_SNAP = bytes.fromhex("aaaa0300000c2000")
 
 
 def parse_cdp(pkt):
+    """Read one announcement. An optional field that is damaged does not hide the rest."""
     raw = bytes(pkt)
     offset = payload_offset(raw)
     if offset is None or raw[:6] != CDP_DESTINATION:
@@ -20,39 +23,25 @@ def parse_cdp(pkt):
             or raw[offset+8] not in (1, 2) or not raw[offset+9]):
         return None
     offset += 12
-    device = {"protocol": "CDP"}
-    addresses = set()
-    while offset < end:
-        if end - offset < 4:
-            return None
+    found = defaultdict(set)
+    addresses = []
+    while end - offset >= 4:
         kind, size = struct.unpack_from("!HH", raw, offset)
         if size < 4 or offset + size > end:
-            return None
+            break  # Nothing after this can be placed. Keep what came before.
         value = raw[offset+4:offset+size]
         offset += size
         if kind in (1, 3):
-            key = "name" if kind == 1 else "port"
-            try:
-                text = value.decode().strip()
-            except UnicodeError:
-                return None
-            if (not text or not text.isprintable() or text.casefold() == "unknown"
-                    or device.setdefault(key, text) != text):
-                return None
+            text = readable(value)
+            found["name" if kind == 1 else "port"].add("" if text.casefold() == "unknown" else text)
         elif kind == 2:
-            found = counted_addresses(value)
-            if found is None:
-                return None
-            addresses.update(found)
+            addresses += counted_addresses(value) or ()
         elif kind in (5, 6):
-            device["description" if kind == 5 else "model"] = value.decode(
-                errors="replace").partition("\n")[0].strip()
-        elif kind == 10:
-            if len(value) != 2:
-                return None
+            found["description" if kind == 5 else "model"].add(first_line(value))
+        elif kind == 10 and len(value) == 2:
             vlan = int.from_bytes(value, "big")
-            if 1 <= vlan <= 4094 and device.setdefault("vlan", vlan) != vlan:
-                return None
-    if len(addresses) == 1:
-        device["ip"] = addresses.pop()
-    return device if device.get("name") and device.get("port") else None
+            if 1 <= vlan <= 4094:
+                found["vlan"].add(vlan)
+    device = {"protocol": "CDP", **settle(found)}
+    set_addresses(device, addresses)
+    return device if "name" in device and "port" in device else None

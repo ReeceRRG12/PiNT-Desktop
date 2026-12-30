@@ -45,8 +45,9 @@ class CdpTests(unittest.TestCase):
         self.assertEqual(parse_cdp(packet)["ip"], "10.20.30.40")
 
     def test_truncated_address_is_not_reported(self):
-        packet = cdp_packet([b"\x01\x01\xcc\x00\x04\xc0\xa8"])
-        self.assertIsNone(parse_cdp(packet))
+        device = parse_cdp(cdp_packet([b"\x01\x01\xcc\x00\x04\xc0\xa8"]))
+        self.assertEqual((device["name"], device["port"]), ("sw", "01"))
+        self.assertNotIn("ip", device)
 
     def test_truncated_tlv_is_not_reported(self):
         packet = cdp_packet([cdp_address(1, b"\xcc", socket.inet_aton("192.168.1.10"))])

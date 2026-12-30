@@ -19,8 +19,15 @@ OFFLINE_NOTICE = "Flow is offline. Live tests, servers and iPerf3 checks are dis
 
 
 def offline() -> bool:
-    """The Flow-only hold also covers stock iPerf3 and loopback."""
-    return os.environ.get("PINT_FLOW_OFFLINE") == "1"
+    """One hold for every part of Flow, including stock iPerf3, AV tests and loopback."""
+    # Windows can keep a trailing space or quotes. Only a clear "no" leaves Flow live.
+    value = os.environ.get("PINT_FLOW_OFFLINE", "").strip().casefold()
+    if value not in ("", "0", "false", "no", "off"):
+        return True
+    # A local hold stays in the source checkout. It never travels inside a package.
+    if getattr(sys, "frozen", False):
+        return False
+    return (Path(__file__).resolve().parents[1] / ".local" / "offline-only").is_file()
 
 
 def require_live():

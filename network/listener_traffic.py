@@ -82,6 +82,7 @@ class Incident:
     reason: str
     end: float | None = None
     interrupted: bool = False
+    quality: str = "Complete"  # Of the window that confirmed it. Otherwise its rates are lower bounds.
 
 
 @dataclass(frozen=True)
@@ -224,15 +225,17 @@ class Traffic:
             return
         self._windows.append(window)
         self._begin(now)
+        # Missing packets can hide a storm but never invent one. An incomplete window can
+        # therefore start or continue an alert. It cannot end one or join the baseline.
         if window.problems:
             self.incomplete += 1
-            self._since.clear()
             self._recovering.clear()
-            for kind, incident in self._active.items():
-                if not incident.interrupted:
-                    self._active[kind] = replace(incident, interrupted=True)
+        if window.end - window.start > MAX_INTERVAL:
+            self._since.clear()
+            for kind in self._active:
+                self._interrupt(kind)
             return
-        quiet = not self._active
+        quiet = not (window.problems or self._active)
         for kind, row in zip(CLASSES[:2], window.readings):
             if self._evaluate(kind, row, window):
                 quiet = False
@@ -240,13 +243,23 @@ class Traffic:
             for ref, row in zip(self._baseline, window.readings):
                 ref.append(row.pps)
 
+    def _interrupt(self, kind):
+        self._active[kind] = replace(self._active[kind], interrupted=True)
+
     def _evaluate(self, kind, row, window):
         limits = self.limits
+        # Every packet that was dropped could belong to another class.
+        seen = sum(reading.packets for reading in window.readings)
+        share = row.packets * 100 / (seen + window.drops) if seen and window.drops is not None else 0
         tests = ((row.pps, limits.pps, "packets/s"), (row.bps, limits.bps, "bits/s"),
-                 (row.share or 0, limits.share, "% of packets"))
+                 (share, limits.share, "% of packets"))
         crossed = [f"{limit:,} {unit}" for value, limit, unit in tests if limit and value >= limit]
         enough = row.packets >= limits.minimum
         if kind in self._active:
+            if window.problems:
+                if not (enough and crossed):
+                    self._interrupt(kind)
+                return True
             # A sparse but still high-share window is not proof of recovery.
             # An empty complete window, in contrast, has zero observed traffic.
             low = all(not limit or value < limit * RECOVERY for value, limit, _ in tests)
@@ -265,7 +278,8 @@ class Traffic:
             return False
         since = self._since.setdefault(kind, window.start)
         if since < window.start and window.end - since >= limits.seconds:
-            self._active[kind] = Incident(kind, since, window.end, row, ", ".join(crossed))
+            self._active[kind] = Incident(kind, since, window.end, row, ", ".join(crossed),
+                                          quality=window.quality)
             self._since.pop(kind)
         return True
 
@@ -283,7 +297,8 @@ def write_traffic(report, write, seconds, alias):
     limits = report.limits
     write([])
     write(["Observed on this adapter only", "No application packet queue",
-           "Incomplete windows excluded from storm decisions", "Older incidents replaced", report.discarded])
+           "Incomplete windows are lower bounds in storm decisions", "Older incidents replaced",
+           report.discarded])
     write(["Packets/s limit", "Bits/s limit", "Packet share limit (%)", "Minimum class packets",
            "Sustained seconds", "Incomplete windows"])
     write([limits.pps, limits.bps, limits.share, limits.minimum, limits.seconds, report.incomplete])
@@ -309,11 +324,12 @@ def write_traffic(report, write, seconds, alias):
     write([])
     write(["Suspected storm", "From (s)", "Detected (s)", "Recovered (s)", "Threshold at detection",
            "Packets/s", "Bits/s", "Packet share (%)", "Baseline packets/s", "Evidence interrupted",
-           "Sources at detection (packets)", "Source limit reached"])
+           "Sources at detection (packets)", "Source limit reached", "Quality at detection"])
     for event in report.incidents:
         row = event.reading
         sources = " / ".join(f"{alias(m) if m else 'Remainder'} ({n})" for m, n, _ in row.sources)
         write([event.kind, seconds(event.start), seconds(event.detected),
                seconds(event.end) if event.end is not None else "Unresolved", event.reason,
                f"{row.pps:.2f}", f"{row.bps:.2f}", f"{row.share:.2f}",
-               "" if row.baseline is None else f"{row.baseline:.2f}", event.interrupted, sources, row.limited])
+               "" if row.baseline is None else f"{row.baseline:.2f}", event.interrupted, sources, row.limited,
+               event.quality])

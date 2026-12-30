@@ -121,7 +121,7 @@ class CaptureTests(unittest.TestCase):
     def replay(self, *frames, overrun=False):
         def feed(**options):
             self.assertFalse(options["store"])
-            self.assertIs(options["promisc"], False)
+            self.assertIs(options["promisc"], True)
             self.assertEqual(options["iface"], "fixture")
             for mac in ("01:e0:52:cc:cc:cc", "00:00:00:cc:cc:cc", "01:00:0c:cc:cc:cc"):
                 self.assertIn("ether dst " + mac, options["filter"])
@@ -143,11 +143,13 @@ class CaptureTests(unittest.TestCase):
             for tags in ("", "81000011", "88a800118100000a"):
                 tagged = raw[:12] + bytes.fromhex(tags) + raw[12:]
                 self.assertEqual(self.replay(Ether(tagged + bytes(8)), FDP)["protocol"], protocol)
+                # CDP states its length. LLDP is usable once its three required fields are complete.
+                usable = len(tagged) if protocol == "CDP" else 45 + len(tags) // 2
                 for end in range(len(tagged)):
-                    self.assertEqual(self.replay(tagged[:end], FDP)["protocol"], "FDP")
+                    self.assertEqual(self.replay(tagged[:end], FDP)["protocol"],
+                                     protocol if end >= usable else "FDP")
         short = frame(DEVICE, cisco=True) + PORT + addresses(IP)
-        invalid = (short, frame(DEVICE + PORT + b"\0", cisco=True), LLDP[:14] + LLDP[23:],
-                   LLDP[:-2] + b"\x10\x01\x05\0\0", LLDP[:-2] + b"\0\x01x")
+        invalid = (short, LLDP[:14] + LLDP[23:], LLDP[:-2] + LLDP[14:23] + bytes(2))
         for packet in invalid:
             self.assertEqual(self.replay(Ether(packet), Ether(FDP))["protocol"], "FDP")
         minimal = LLDP[:45] + bytes(2)

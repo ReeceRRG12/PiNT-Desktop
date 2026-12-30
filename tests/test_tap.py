@@ -17,6 +17,7 @@ from zeroconf import DNSAddress, DNSOutgoing, DNSPointer, DNSService, DNSText
 
 from network import flow_path, tap_checks, tap_listener, tap_packets as packets, tap_state
 from network.capture import AdapterError
+from network.tap_incidents import Journal
 from network.flow_path import Snapshot
 from network.tap_packets import Follow, Join, Lead, Notice, Query, Reply, Sync, parse
 from network.tap_checks import PortScan, StreamCheck
@@ -834,6 +835,68 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(self.card(self.hear(100, self.beats(0, 100, skip=gap))), ("10 missed", "bad"))
         view = self.hear(100, self.beats(0, 100, skip=gap), dropped=(52.5,))
         self.assertEqual(self.card(view), ("Steady", "good"))
+
+    def test_only_the_seconds_around_a_local_drop_are_in_doubt(self):
+        scene = Scene()
+        scene.state.track = Journal().begin("listen", None, 0, 0)
+
+        def clock(start, stop, skip=lambda n: False, drops=()):
+            """The worker's order. It polls the drop counter before the packets that follow."""
+            for now, data in self.beats(start, stop, skip=lambda n: skip(n), count=lambda n: n + start * 4):
+                if now in drops and scene.state.track.poll(now, scene.state.track.known_drops + 1):
+                    scene.state.deaf(now)
+                if now % 125 == 0:
+                    scene.state.add(parse(query("10.20.0.1")), now)
+                scene.state.add(parse(data), now, 50000 + now)
+            return scene.state.view(stop)
+
+        view = clock(0, 50, skip=lambda n: 40 <= n < 50, drops=(12.5,))  # Its own ten missing messages.
+        self.assertEqual(self.card(view), ("Steady", "good"))
+        self.assertEqual(view.delivery.note, "None of 190 messages missed, 4 a second. 1 local drop not counted as loss.")
+        view = clock(50, 140, drops=(139,))
+        self.assertEqual(self.card(view), ("Local capture drops", "warn"))
+        self.assertEqual(view.verdict.value, "Local capture drops")
+        view = clock(140, 145)
+        self.assertEqual(self.card(view), ("Steady", "good"))
+        self.assertIn("2 local drops not counted", view.delivery.note)
+        self.assertEqual(view.verdict.value, "No fault found at this port")
+        view = clock(145, 300, skip=lambda n: n % 5 == 0)
+        self.assertEqual((view.delivery.level, view.verdict.value), ("bad", "Clock messages are being lost"))
+        # A drop now takes nothing away from the loss that was already counted.
+        view = clock(300, 310, drops=(309,))
+        self.assertEqual((view.delivery.value, view.verdict.value),
+                         ("Local capture drops", "Clock messages are being lost"))
+
+    def test_constant_local_drops_never_count_as_clock_loss(self):
+        scene = Scene()
+        scene.state.track = Journal().begin("listen", None, 0, 0)
+        scene.state.add(parse(query("10.20.0.1")), 0)
+        for total, start in enumerate(range(0, 120, 4), 1):
+            scene.state.track.poll(start, total)
+            scene.state.deaf(start)
+            view = self.hear(start + 4, self.beats(start, start + 4, skip=lambda n: n in (5, 6, 7),
+                                                   count=lambda n: n + start * 4), scene=scene)
+        self.assertEqual((view.delivery.value, view.verdict.value), ("Local capture drops",) * 2)
+        self.assertEqual(view.clock_rows[0].values[7], "0 of 390")
+
+    def test_local_drops_do_not_hide_what_the_queriers_are_doing(self):
+        clock = (1, sync(BOX, A1))
+        for until, queries, verdict in (
+                (260, (QUERIER, (125, query("10.20.0.2"), 5)), "More than one querier"),
+                (400, ((125, query("10.20.0.1"), 0, 125),), "The querier has stopped"),
+                (140, (), "No querier heard")):
+            for dropped in (1, until - 1):
+                with self.subTest(verdict=verdict, dropped=dropped):
+                    scene = Scene()
+                    scene.state.track = Journal().begin("listen", None, 0, 0)
+                    scene.play(0, dropped, clock, *queries)
+                    self.assertEqual(scene.state.track.poll(dropped, 1), 1)
+                    scene.state.deaf(dropped)
+                    later = [(every, data, *(window or (0,))) for every, data, *window in queries]
+                    moments = [(every, data, first + every * -(-(dropped + 1 - first) // every), *last)
+                               for every, data, first, *last in later]
+                    view = scene.play(dropped + 1, until, clock, *moments)
+                    self.assertEqual(view.verdict.value, verdict)
 
     def test_a_late_message_is_uneven_not_lost(self):
         held = lambda n: max(0, 51.65 - n / 4) + n / 10000 if 200 <= n < 207 else 0  # Six then arrive together.

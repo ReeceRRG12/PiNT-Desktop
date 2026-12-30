@@ -199,7 +199,7 @@ class ListenerPageTests(unittest.TestCase):
         tree.set.side_effect = lambda item, column: "192.0.2." + item
         self.tab._shown["Packets"] = {}
         self.tab._update_table()
-        self.assertEqual([x.args[0] for x in tree.move.call_args_list], ["1", "2", "3"])
+        tree.set_children.assert_called_once_with("", "1", "2", "3")
 
     def test_all_hit_targets_survive_short_windows_and_scale_changes(self):
         from gui import rail
@@ -296,6 +296,23 @@ class ListenerPageTests(unittest.TestCase):
             app._panels["listener"].tkraise.assert_called_once()
             app._panels["port"].place_forget.assert_called_once()
             self.factory.assert_not_called()
+
+    def test_storm_seen_through_drops_is_described_as_a_minimum(self):
+        from gui.listener_traffic import incidents
+        from network.listener_traffic import Traffic
+        from test_listener_traffic import BROADCAST
+
+        data = Observations("Fixture", 20, 1800000000)
+        data.traffic = Traffic(20, ui.Thresholds(pps=2, bps=0, share=0, minimum=2, seconds=2))
+        for t in (21, 22):
+            for _ in range(3):
+                data.traffic.add(BROADCAST, 64)
+            data.traffic.sample(t, 900)
+        text = incidents(data.report(22, 1800))
+        for label in ("at least 3.0 packets/s", "at least 1,536 bits/s", "of the packets that were counted",
+                      "Incomplete at detection (900 local drops)"):
+            self.assertIn(label, text)
+        self.assertNotIn("interrupted", text)
 
     def test_readable_incidents_and_distinct_gap_marks(self):
         from gui import listener_traffic as view

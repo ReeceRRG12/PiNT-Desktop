@@ -1,17 +1,50 @@
 """The Desktop Flow hold covers stock jobs even with a cached review."""
 import os
 from pathlib import Path
+import sys
+import tempfile
 from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
 from network import flow_engine as engine, flow_exchange, flow_path as path
+from network.av import safety
 from network.flow_jobs import Job, Plan, Review, prepare
 
 
 BINARY = engine.Engine("/local/iperf3", "3.22", options=frozenset("-c -s -p -t -B -J".split()))
 LOCAL = "127.0.0.1"
 PLAN = Plan(LOCAL, 5201, LOCAL)
+
+
+class HoldTests(unittest.TestCase):
+    def test_only_a_clear_no_leaves_any_part_of_flow_live(self):
+        self.assertIs(safety.offline, engine.offline)  # AV tests and iPerf3 share one answer.
+        with tempfile.TemporaryDirectory() as folder, patch.object(engine, "__file__", f"{folder}/network/flow_engine.py"):
+            for held, values in ((True, ("1", "1 ", " 1", '"1"', "true", "TRUE", "yes", "on", "2", "hold")),
+                                 (False, ("", " ", "0", " 0 ", "false", "No", "off"))):
+                for value in values:
+                    with self.subTest(value=value), patch.dict(os.environ, PINT_FLOW_OFFLINE=value):
+                        self.assertIs(engine.offline(), held)
+                        if held:
+                            with self.assertRaisesRegex(ValueError, "offline"):
+                                engine.require_live()
+                            self.assertEqual(engine.run([], Event(), 5, None).message, engine.OFFLINE_NOTICE)
+                        else:
+                            engine.require_live()
+            with patch.dict(os.environ):
+                os.environ.pop("PINT_FLOW_OFFLINE", None)
+                self.assertFalse(engine.offline())
+
+    def test_hold_file_covers_a_source_checkout_but_never_a_package(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, PINT_FLOW_OFFLINE=""), patch.object(
+                engine, "__file__", f"{folder}/network/flow_engine.py"):
+            hold = Path(folder, ".local", "offline-only")
+            hold.parent.mkdir()
+            hold.touch()
+            self.assertTrue(engine.offline())
+            with patch.object(sys, "frozen", True, create=True):
+                self.assertFalse(engine.offline())
 
 
 class OfflineTests(unittest.TestCase):

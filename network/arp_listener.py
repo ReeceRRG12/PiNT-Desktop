@@ -21,13 +21,40 @@ def identity_mac(value):
     return mac
 
 
-def packet_time(stamp, start, wall, received, current_wall):
-    """Keep delayed capture time. A receipt estimate cannot prove a claim interval."""
-    if stamp and abs((current_wall - wall) - (received - start)) <= 0.1:
-        for at in (start + (stamp - wall), stamp):
-            if start <= at <= received:
-                return at, False
-    return received, True
+CLOCK_SLACK = 0.1  # Seconds. Far more than two clocks drift apart between checks.
+
+
+class Clock:
+    """Place capture times on the monotonic clock.
+
+    On a Mac they follow the wall clock. Npcap reads that once, when capture begins, then counts.
+    The wall clock drifts from the monotonic one, so align the two regularly, not only at the start.
+    """
+
+    def __init__(self, now, wall, counted=sys.platform == "win32"):
+        self._since, self._counted = now, counted
+        self._opened = self._offset = wall - now
+
+    def align(self, now, wall):
+        """True after a corrected clock or a sleep. Times on each side of that cannot be compared."""
+        before, self._offset = self._offset, wall - now
+        if abs(self._offset - before) <= CLOCK_SLACK:
+            return False
+        self._since = now
+        return True
+
+    def place(self, stamp, now, wall):
+        """Return the time, and whether it is a receipt estimate, which cannot prove a claim interval."""
+        if abs(wall - now - self._offset) > CLOCK_SLACK:
+            self.align(now, wall)
+        elif stamp:
+            likely, other = self._offset, self._opened
+            if self._counted:
+                likely, other = other, likely
+            for offset in (likely, other, 0):
+                if self._since <= stamp - offset <= now + CLOCK_SLACK:
+                    return min(stamp - offset, now), False
+        return now, True
 
 
 # Absolute offsets avoid libpcap's stateful 'vlan' offsets across OR branches.
@@ -38,6 +65,7 @@ ARP_FILTER = (
     "((ether[16:2] = 0x8100 or ether[16:2] = 0x88a8) and ether[20:2] = 0x0806)))"
 )
 VISIBLE_FILTER = "greater 0"  # Match every Ethernet length. No group joins or sends.
+_TURN = 1024  # Packets to read before giving the window a turn
 _LOST = "The selected adapter changed or lost its link. Check the adapter, then press Start."
 
 
@@ -53,7 +81,7 @@ class ArpListener(Worker):
         self._limits = traffic
         if traffic is not None:
             self.filter = VISIBLE_FILTER
-        self._observations = None
+        self._observations = self._clock = None
         self._sampled_drops = False
 
     def _link(self):
@@ -104,6 +132,7 @@ class ArpListener(Worker):
             if self._ended is not None:
                 return
             self.track = self.journal.begin("arp", link, start, count)
+            self._clock = Clock(start, wall)
             self._observations = Observations(link[0], start, wall)
             if self._limits is not None:
                 self._observations.traffic = Traffic(start, self._limits)
@@ -132,11 +161,12 @@ class ArpListener(Worker):
                         return
                     traffic = self._observations.traffic
                     if traffic is None or traffic.add(data, original) == "ARP":
-                        at, estimated = packet_time(stamp, start, wall, now, time())
+                        at, estimated = self._clock.place(stamp, monotonic(), time())
                         self._observations.add(decode(data), at, estimated=estimated)
-                # Yield even under a continuously readable capture handle.
+                # Yield even under a continuously readable capture handle. In a storm the rest
+                # costs far more than the reading, so short turns would drop most of it.
                 processed += 1
-                if processed % 128 == 0 and self._stop.wait(0.01):
+                if processed % _TURN == 0 and self._stop.wait(0.01):
                     return
             if processed == before:
                 self._stop.wait(0.02)
@@ -147,12 +177,13 @@ class ArpListener(Worker):
         with self._lock:
             if self._ended is None:
                 now = monotonic()
+                moved = self._clock.align(now, time())
                 delta = self.track.poll(now, count)
                 traffic = self._observations.traffic
                 if traffic is not None:
                     reset = count is not None and self._last_counter is not None and count < self._last_counter
                     traffic.sample(now, delta, reset=reset)
-                if delta or (delta is None and self._last_counter is not None):
+                if moved or delta or (delta is None and self._last_counter is not None):
                     self._observations.gap()
                 self._last_counter = count
                 self._sampled_drops = True

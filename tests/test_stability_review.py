@@ -113,6 +113,23 @@ class SnmpStabilityTests(unittest.TestCase):
         self.assertIn("Timeout", tab._detail.configure.call_args.kwargs["text"])
         tab._query_btn.configure.assert_called_with(state="normal")
 
+    def test_a_large_table_is_cleared_in_one_step(self):
+        # Row by row, 25,000 rows would hold the window for half a minute.
+        tab = SnmpTab.__new__(SnmpTab)
+        for name in ("_tree", "_detail", "_progress", "_query_btn", "_copy_btn", "_cancel_btn", "_status"):
+            setattr(tab, name, Mock())
+        for name, value in (("host", "192.0.2.1"), ("community", "public"), ("oid", "1.3.6.1"),
+                            ("port", "161"), ("version", "v2c"), ("op", "WALK")):
+            setattr(tab, f"_{name}_var", Mock(get=Mock(return_value=value)))
+        tab._state = SimpleNamespace(selected_iface=None)
+        tab._tree.get_children.return_value = ("I001", "I002", "I003")
+        with patch("gui.snmp_tab.threading.Thread"):
+            for clear in (tab.reset_scan, tab._start_query):
+                with self.subTest(clear.__name__):
+                    tab._tree.delete.reset_mock()
+                    clear()
+                    tab._tree.delete.assert_called_once_with("I001", "I002", "I003")
+
 
 class MdnsStabilityTests(unittest.TestCase):
     def test_queries_use_selected_adapter_and_close_socket_on_failure(self):

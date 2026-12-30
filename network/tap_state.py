@@ -495,11 +495,16 @@ class TapState:
         elapsed = now - self.started
         rows, heard = self._device_rows(now)
         key, _, delivery = self._delivery(now)
-        if self.track and self.track.known_drops:
-            delivery = Card("Local capture drops", f"At least {self.track.known_drops:,} dropped locally. "
-                            "Clock loss cannot be judged reliably.", "warn")
-        elif self.track and self.track.drops is None:
-            delivery = Card(delivery.value, delivery.note + ". Local drops unknown.", delivery.level)
+        if self.track:
+            drops, note = self.track.known_drops, delivery.note.rstrip(".")
+            if now < self._deaf_until:
+                delivery = Card("Local capture drops", f"At least {drops:,} dropped locally. Clock loss cannot be "
+                                "judged for the next few seconds.", "warn")
+            elif drops:
+                delivery = Card(delivery.value, f"{note}. {_plural(drops, 'local drop')} not counted as loss.",
+                                delivery.level)
+            elif self.track.drops is None:
+                delivery = Card(delivery.value, f"{note}. Local drops unknown.", delivery.level)
         self._measured = key or self._measured  # Keep the history on show after a clock stops.
         measured = self._domains.get(self._measured)
         return View(
@@ -914,9 +919,6 @@ class TapState:
 
         key, beat, _ = self._delivery(now)
         heard, missed, _ = beat.lately(elapsed) if beat else (0, 0, 0)
-        if self.track and self.track.known_drops:
-            return Card("Local capture drops", "PiNT missed packets locally. Reduce laptop load and repeat "
-                        "before judging clock loss.", "warn")
         if missed >= 5 and missed * 100 >= heard + missed:
             return Card("Clock messages are being lost",
                         f"{missed:,} of the last {heard + missed:,} {self._clock_name(key)} messages were missing "
@@ -930,6 +932,11 @@ class TapState:
             return Card("More than one querier",
                         f"{' and '.join(item.address for item in rivals[:3])} are both sending queries on one VLAN. "
                         "The lowest address should win and the others should go quiet.", "warn")
+
+        # A few drops on this computer do not explain the faults above, but they do rule out an all-clear.
+        if now < self._deaf_until:
+            return Card("Local capture drops", "PiNT missed packets locally in the last few seconds, so clock loss "
+                        "cannot be judged. Reduce laptop load if this stays.", "warn")
 
         if any(len(active) > 1 for _, active in live):
             return Card("Clock leader changing",

@@ -65,10 +65,36 @@ class SnmpRegressions(unittest.TestCase):
         self.assertIn("backwards", rows[1][2])
         self.assertEqual(sock.sendto.call_count, 2)
 
-    def test_walk_cancellation_row_and_time_budgets(self):
+    def table(self, columns, interfaces, limit=None):
+        """Walk an interface table with this many rows. The sockets are fake, the encoding is real."""
+        base = "1.3.6.1.2.1.2.2"
+        oids = iter([f"{base}.1.{column}.{index}" for column in range(1, columns + 1)
+                     for index in range(1, interfaces + 1)] + ["1.3.6.1.2.1.3.1"])
+        rows = []
+        with (patch.object(snmp_query.socket, "socket"),
+              patch.object(snmp_query, "WALK_ROWS", limit or snmp_query.WALK_ROWS),
+              patch.object(snmp_query, "_exchange", side_effect=lambda *_: [(next(oids), "value")])):
+            snmp_query.snmp_walk("192.0.2.1", "public", base, row_callback=lambda *row: rows.append(row))
+        return rows
+
+    def test_interface_table_of_a_switch_and_a_stack_is_complete(self):
+        # 22 columns. A 48-port switch with uplinks, then eight of them with 60 VLAN interfaces.
+        for interfaces in (54, 8 * 52 + 60):
+            with self.subTest(interfaces=interfaces):
+                rows = self.table(22, interfaces)
+                self.assertEqual(len(rows), 22 * interfaces)
+                self.assertFalse([error for _, _, error in rows if error])
+
+    def test_row_limit_is_reported_only_when_another_row_follows(self):
+        self.assertEqual([error for *_, error in self.table(1, 8, limit=8)], [None] * 8)
+        *rows, last = self.table(1, 9, limit=8)
+        self.assertEqual([error for *_, error in rows], [None] * 8)
+        self.assertEqual(last, (None, None, "WALK incomplete. This table has more than 8 rows."))
+
+    def test_walk_cancellation_and_time_budget(self):
         from threading import Event
 
-        for mode in ("rows", "time", "cancel"):
+        for mode in ("time", "cancel"):
             stopped = Event()
             rows = []
             def collect(oid, value, error):
@@ -77,8 +103,7 @@ class SnmpRegressions(unittest.TestCase):
                     stopped.set()
 
             with (patch.object(snmp_query.socket, "socket") as factory,
-                  patch.object(snmp_query, "WALK_ROWS", 1 if mode == "rows" else 8),
-                  patch.object(snmp_query.time, "monotonic", side_effect=[0, 1, 61 if mode == "time" else 2]),
+                  patch.object(snmp_query.time, "monotonic", side_effect=[0, 1, 301 if mode == "time" else 2]),
                   patch.object(snmp_query, "_exchange", return_value=[("1.3.6.1.1", "one")]) as exchange):
                 snmp_query.snmp_walk("192.0.2.1", "public", "1.3.6.1", cancel=stopped, row_callback=collect)
                 exchange.assert_called_once()
@@ -87,7 +112,7 @@ class SnmpRegressions(unittest.TestCase):
                 if mode == "cancel":
                     self.assertEqual(len(rows), 1)
                 else:
-                    self.assertIn("incomplete", rows[1][1])
+                    self.assertEqual(rows[1][1], "WALK incomplete. It was still running after 5 minutes.")
 
     def test_walk_compares_numeric_arcs(self):
         rows, _ = self.walk("1.3.6.1", ["1.3.6.1.9", "1.3.6.1.10"])
@@ -118,7 +143,7 @@ class LldpRegressions(unittest.TestCase):
                 device = parse_lldp(lldp_packet(description))
                 self.assertEqual(device["name"], "switch")
                 self.assertEqual(device["port"], "eth0")
-                self.assertEqual(device["description"], "")
+                self.assertNotIn("description", device)
 
     def test_scan_completes_for_empty_description(self):
         def replay(**kwargs):

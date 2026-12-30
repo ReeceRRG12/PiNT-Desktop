@@ -1,5 +1,7 @@
 from datetime import datetime
 
+from network.discovery import address_text
+
 
 _MAX_NATIVE_BYTES = 32 << 20
 
@@ -46,7 +48,7 @@ class SessionManager:
             "port":      device.get("port", "Unknown"),
             "port_detail": device.get("port_detail", ""),
             "model":     model or "Unknown",
-            "ip":        device.get("ip", "Unknown"),
+            "ip":        address_text(device),
             "vlan":      device.get("vlan", "Unknown"),
             "adapter": adapter,
             "observed_at": observed_at,

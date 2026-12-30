@@ -52,12 +52,16 @@ def incidents(report):
         row = event.reading
         end = "Unresolved" if event.end is None else f"Recovered at +{event.end - report.started:.1f} s"
         baseline = "Learning" if row.baseline is None else f"{row.baseline:,.1f} packets/s"
+        complete = event.quality == "Complete"
+        least = "" if complete else "at least "
         lines.append(f"{event.kind}   ·   {report.interface}   ·   {end}\n"
                      f"From +{event.start - report.started:.1f} s until detection at "
                      f"+{event.detected - report.started:.1f} s ({event.detected - event.start:.1f} s). "
-                     f"At detection, {row.pps:,.1f} packets/s, {row.bps:,.0f} bits/s, "
-                     f"{_share(row.share)} of packets. Limit met at detection   ·   {event.reason}\n"
-                     f"Baseline   ·   {baseline}   ·   Complete at detection"
+                     f"At detection, {least}{row.pps:,.1f} packets/s, {least}{row.bps:,.0f} bits/s, "
+                     f"{_share(row.share)} of {'' if complete else 'the '}packets"
+                     f"{'' if complete else ' that were counted'}. Limit met at detection   ·   {event.reason}\n"
+                     f"Baseline   ·   {baseline}   ·   "
+                     + ("Complete at detection" if complete else f"Incomplete at detection ({event.quality})")
                      + (". Later evidence interrupted" if event.interrupted else "")
                      + "\nSources   ·   " + _ranked(row.sources)
                      + ("   ·   Source limit reached" if row.limited else ""))

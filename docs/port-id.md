@@ -12,16 +12,31 @@ identifiers. mDNS and SSDP advertise services. Neither class of observation
 identifies a physical switch port. Keep a topology inferred from multiple
 observations separate from the original, timestamped evidence.
 
-## Desktop 2.0.9
+## Desktop 2.1.1
 
-Port ID requests non-promiscuous capture. A driver may filter announcements.
-The picker does not start a stopped capture service. Check Npcap separately
-if Windows cannot list capture adapters.
+Port ID captures in promiscuous mode again, as it did before 2.0.9. Switches
+announce themselves to multicast groups that a computer does not join, so a
+card or driver can discard them in its normal mode. The capture filter still
+admits only LLDP, CDP and FDP. PiNT Listener keeps to the normal mode.
 
 CDP must contain a device and port within the declared length. LLDP must
-contain a chassis ID, port ID, positive lifetime and an end marker. Optional
-fields can be absent. All three decoders handle up to two VLAN tags.
-These checks do not authenticate senders or validate checksums.
+begin with a chassis ID, port ID and positive lifetime, once each and in that
+order. An end marker is optional. An optional field that is damaged, unusual
+or cut short is left out, and the rest of the announcement is kept. A field
+sent twice with different values is left unknown. FDP keeps the stricter
+rules described below.
+
+A switch can advertise several management addresses, such as a loopback and
+a VLAN address. Port ID lists each one once, in the order the switch sent
+them. Choose one on the IP card for SSH, Telnet, HTTP and HTTPS. **Copy** and
+the session exports keep every address. Desktop cannot tell which of them
+answers from your port.
+
+## Desktop 2.0.9
+
+The picker does not start a stopped capture service. Check Npcap separately
+if Windows cannot list capture adapters. All three decoders handle up to two
+VLAN tags. They do not authenticate senders or validate checksums.
 
 Changing adapter or clearing the session resets cards and actions. Session
 exports append the resolved adapter and observed UTC, separate from the
@@ -47,10 +62,10 @@ local time the result was saved. The advertised IP still needs checking.
    separate. Only a valid native VLAN in tagging information (`0x0102`)
    supplies the VLAN. Outer tags and the membership bitmap do not.
    [Wireshark Foundry dissector](https://github.com/wireshark/wireshark/blob/master/epan/dissectors/packet-foundry.c)
-4. The IPv4 Quick Launch target must be unambiguous across counted Net
-   entries with IPv4 NLPID `0xcc`. Repeated copies of the same usable
-   address count once. Opaque or malformed lists, multiple usable IPv4
-   addresses and IPv6-only lists leave the field blank. The switch can
+4. Quick Launch addresses come only from counted Net entries with IPv4
+   NLPID `0xcc`. Repeated copies of the same usable address count once. From
+   2.1.1 you can choose between several usable addresses. Opaque or malformed
+   lists and IPv6-only lists leave the field blank. The switch can
    advertise a Layer 3 port address or a Layer 2 switch management address.
    Confirm the destination. [RUCKUS address fields](https://docs.ruckusnetworks.com/prod/ruckus-docs/fastiron-09010-commandref/%24/showfdpentryGUID-37B47182-2CE8-43A9-A945-C125903185F94en-US)
    · [lldpd address encoding](https://github.com/lldpd/lldpd/blob/master/src/daemon/protocols/cdp.c)

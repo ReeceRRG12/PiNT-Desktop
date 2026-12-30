@@ -4,6 +4,7 @@ import csv
 from dataclasses import replace
 from io import StringIO
 from ipaddress import IPv4Address
+from itertools import count
 import struct
 import sys
 from threading import Event
@@ -14,7 +15,7 @@ from unittest.mock import Mock, patch
 from network import adapters
 from network.arp_events import (HEADER_BYTES, MAX_CLAIMS, MAX_CONFLICTS, MAX_EVENTS, MAX_SENDERS,
                                 Observations, decode, redacted_csv)
-from network.arp_listener import ARP_FILTER, VISIBLE_FILTER, ArpListener
+from network.arp_listener import _TURN, ARP_FILTER, VISIBLE_FILTER, ArpListener, Clock
 from network.listener_traffic import Thresholds
 from network.capture import AdapterError
 from network.flow_path import Snapshot
@@ -418,7 +419,7 @@ class WorkerTests(unittest.TestCase):
         self.worker = ArpListener("device-id", traffic=Thresholds())
         self.snap.side_effect = [self.link, self.link, replace(self.link, name="replacement")]
         self.sock.select.return_value = [self.sock]
-        self.now.side_effect = [100, 100.1, 100.1, 101.2, 101.3]
+        self.now.side_effect = [100, 100.1, 100.1, 100.1, 101.2, 101.3]
         self.read.return_value = [(frame(), 64, 100.1)]
         self.worker._run()
         self.assertIsNone(self.worker.report())
@@ -467,15 +468,119 @@ class WorkerTests(unittest.TestCase):
             self.assertFalse(any(e.estimated for e in report.events))
 
     def test_clock_change_and_absent_stamp_do_not_create_claims(self):
-        from network.arp_listener import packet_time
         for stamp, wall in ((None, 1003), (1001, 1006), (999, 1003), (1004, 1003)):
-            self.assertEqual(packet_time(stamp, 100, 1000, 103, wall), (103, True))
+            self.assertEqual(Clock(100, 1000).place(stamp, 103, wall), (103, True))
         data = Observations("fixture", 100, 1000)
         data.add(decode(frame()), 101)
         data.add(decode(frame(B)), 102, estimated=True)
         data.add(decode(frame(B)), 103)
         self.assertFalse(data.report(104, 0).conflicts)
         self.assertIn("Receipt estimate", redacted_csv(data.report(104, 0)))
+
+    def test_clocks_that_drift_apart_keep_finding_duplicates(self):
+        # A hardware address moves between two cards every 20 seconds for two hours.
+        for rate in (-50e-6, -4.5e-6, 4.5e-6, 50e-6):
+            for follows_wall in (True, False):
+                with self.subTest(rate=rate, follows_wall=follows_wall):
+                    clock, data = Clock(100, 1000, not follows_wall), Observations("fixture", 100, 1000)
+                    for second in range(1, 7200):
+                        wall = 1000 + second * (1 + rate)
+                        self.assertFalse(clock.align(100 + second, wall))
+                        if second % 20:
+                            continue
+                        captured = wall if follows_wall else 1000 + second
+                        at, estimated = clock.place(captured, 100.0003 + second, wall + 0.0003)
+                        self.assertFalse(estimated)
+                        self.assertAlmostEqual(at, 100 + second, places=3)
+                        data.add(decode(frame(mac=(A, B)[second // 20 % 2])), at, estimated=estimated)
+                    latest, = data.report(7300, 0).conflicts
+                    self.assertAlmostEqual(latest.second_at, 7280, places=3)
+
+    def test_capture_time_is_found_again_after_the_wall_clock_is_set(self):
+        for change in (-3600, -5, -0.15, 0.15, 5, 3600):
+            for follows_wall in (True, False):
+                with self.subTest(change=change, follows_wall=follows_wall):
+                    clock = Clock(100, 1000, not follows_wall)
+                    self.assertEqual(clock.place(1010, 110.5, 1010.5), (110, False))
+                    # This one was captured before the change was noticed.
+                    self.assertEqual(clock.place(1019, 120, 1020 + change), (120, True))
+                    for second in (21, 40, 4000):
+                        at, estimated = clock.place(1000 + second + (change if follows_wall else 0),
+                                                    100.05 + second, 1000.05 + second + change)
+                        self.assertFalse(estimated)
+                        self.assertAlmostEqual(at, 100 + second)
+
+    def test_claims_on_each_side_of_a_clock_change_are_not_compared(self):
+        # A Mac's monotonic clock stops in sleep, so an hour can look like a second.
+        for quiet in (True, False):
+            with self.subTest(quiet=quiet):
+                worker = ArpListener("device-id")
+                self.now.return_value, slept = 100, 0
+                self.wall.side_effect = lambda: 1800000000.0 + self.now.return_value - 100 + slept
+
+                def ready(*_):
+                    nonlocal slept
+                    self.now.return_value += 1.5 if quiet else 0.4
+                    if self.now.return_value > (104 if quiet else 101):
+                        worker.stop()
+                    slept = 3600 * (self.now.return_value > 101)
+                    return [self.sock]
+
+                def captured(*_, **__):
+                    mac = B if slept else A
+                    return [(frame(mac=mac), 42, self.wall())]
+
+                self.sock.select.side_effect = ready
+                self.read.side_effect = captured
+                worker._run()
+                report = worker.report()
+                self.assertGreaterEqual(report.requests, 2)
+                self.assertFalse(report.conflicts)
+
+    def test_slow_identity_check_does_not_look_like_a_clock_change(self):
+        def slow(_):
+            if self.sock.select.called:
+                self.now.return_value += 0.6
+            return self.link
+
+        def ready(*_):
+            self.now.return_value += 0.5
+            if self.now.return_value > 110:
+                self.worker.stop()
+            return [self.sock]
+
+        def captured(*_, **__):
+            for mac in (A, B):
+                self.now.return_value += 0.3
+                yield frame(mac=mac), 42, self.wall()
+
+        self.snap.side_effect = slow
+        self.sock.select.side_effect = ready
+        self.read.side_effect = captured
+        self.worker._run()
+        report = self.worker.report()
+        self.assertFalse(any(e.estimated for e in report.events))
+        self.assertTrue(report.conflicts)
+
+    def test_storm_faster_than_the_capture_is_still_flagged(self):
+        self.worker = ArpListener("device-id", traffic=Thresholds(pps=100, bps=0, share=0, minimum=2, seconds=3))
+
+        def ready(*_):
+            self.now.return_value += 0.5
+            if self.now.return_value > 105:
+                self.worker.stop()
+            return [self.sock]
+
+        self.sock.select.side_effect = ready
+        self.read.side_effect = lambda *_, **__: [(frame(), 60, None)] * 100
+        self.drop.side_effect = count(0, 5000)
+        self.worker._run()
+        traffic = self.worker.report().traffic
+        self.assertEqual(traffic.incomplete, len(traffic.windows))
+        storm, = traffic.incidents
+        self.assertEqual((storm.kind, storm.start, storm.quality), ("Broadcast", 100, "5,000 local drops"))
+        self.assertIsNone(storm.end)
+        self.assertFalse(storm.interrupted)
 
     def test_link_loss_and_replacement_end_capture_even_when_quiet(self):
         for change in (replace(self.link, up=False), Snapshot(), replace(self.link, mac=B),
@@ -535,7 +640,7 @@ class WorkerTests(unittest.TestCase):
         self.sock.close.assert_called_once()
 
     def test_yields_even_across_small_batches_and_stops_under_load(self):
-        batches = [[(frame(), 42, None)] * 32 for _ in range(5)]
+        batches = [[(frame(), 42, None)] * (_TURN // 4) for _ in range(5)]
         self.sock.select.side_effect = [[self.sock]] * len(batches)
         self.read.side_effect = batches
 
@@ -546,7 +651,7 @@ class WorkerTests(unittest.TestCase):
         with patch.object(self.worker._stop, "wait", side_effect=cancel) as pause:
             self.worker._run()
         pause.assert_called_once_with(0.01)
-        self.assertEqual(self.worker.report().requests, 128)
+        self.assertEqual(self.worker.report().requests, _TURN)
         self.assertFalse(self.worker.message)
         self.sock.close.assert_called_once()
 

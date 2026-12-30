@@ -334,6 +334,15 @@ class PointerTests(unittest.TestCase):
         Table._point(table, "")
         table.tk.call.assert_not_called()
 
+    def test_adding_a_row_never_reads_the_whole_table(self):
+        table = Table.__new__(Table)
+        table._empty = Mock()
+        with patch("tkinter.ttk.Treeview.insert", return_value="I001") as insert, patch(
+                "tkinter.ttk.Treeview.get_children", side_effect=AssertionError("Read every row")):
+            self.assertEqual(table.insert("", "end", values=("a",)), "I001")
+        insert.assert_called_once_with("", "end", values=("a",))
+        table._empty.place_forget.assert_called_once_with()
+
 
 class RedrawTests(unittest.TestCase):
     """Tk 8.6 on macOS can leave a page blank when it is hidden and then shown again."""

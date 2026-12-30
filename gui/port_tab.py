@@ -9,6 +9,7 @@ from gui.scan_run import Run, post
 from gui import theme, widgets
 from gui.desktop import Launch, launch_terminal, management_address, system_client
 from gui.link_map import LinkMap
+from network.discovery import address_text
 from network.flow_path import snapshot
 from network.fdp_parser import remaining_hold
 
@@ -17,8 +18,11 @@ class PortTab:
     """
     Port ID: shows the first usable LLDP, CDP or FDP announcement on the selected link.
     A diagram shows the cable, and cards below it fill in once the switch is heard.
-    Buttons for SSH, Telnet, HTTP and HTTPS appear with a management address.
+    Buttons for SSH, Telnet, HTTP and HTTPS appear with a management address. If the switch
+    advertised several, a menu on the card chooses which one they use.
     """
+
+    _ip_menu = None  # Made the first time a switch sends several addresses
 
     def __init__(self, parent, root, app_state):
         self._root   = root
@@ -129,6 +133,7 @@ class PortTab:
                   self._model_val,  self._ip_val,   self._vlan_val):
             v.configure(text="—", text_color=theme.FG_HINT)
         self._show_port_detail("")
+        self._offer_addresses(())
 
     def _show_port_detail(self, text):
         self._port_detail.configure(text=text)
@@ -137,6 +142,29 @@ class PortTab:
             self._port_detail.pack(anchor="w", fill="x", padx=18, pady=(0, 14))
         else:
             self._port_detail.pack_forget()
+
+    def _offer_addresses(self, addresses):
+        """Show a menu in place of the address when the switch sent several."""
+        if self._ip_menu is None:
+            if not addresses:
+                return
+            self._ip_menu = widgets.option_menu(self._ip_val.master, addresses, height=30,
+                                                text_color=theme.ACCENT, command=self._use_address)
+        if addresses:
+            self._ip_menu.configure(values=addresses)
+            self._ip_menu.set(addresses[0])
+        shown, hidden = (self._ip_menu, self._ip_val) if addresses else (self._ip_val, self._ip_menu)
+        hidden.pack_forget()
+        shown.pack(anchor="w", fill="x", padx=18, pady=(0, 14))
+
+    def _use_address(self, address):
+        if not self._current():
+            return
+        self._device["ip"] = address
+        self._ip_val.configure(text=address)
+        self._fallback.pack_forget()
+        self._help.configure(text=f"SSH, Telnet, HTTP and HTTPS will use {address}.",
+                             text_color=theme.FG_DIM)
 
     # ── Scan logic ────────────────────────────────────────────────────────────
 
@@ -205,6 +233,10 @@ class PortTab:
                     self.scan_btn.configure(state="normal")
                     return
                 self._root.after(math.ceil(remaining * 1000), self._expire_fdp, device)
+            addresses = device.get("ips") or ()
+            if addresses:
+                device["ip"] = addresses[0]  # Shown in the menu, where the user can change it.
+            self._offer_addresses(addresses)
             values = (
                 (self._switch_val, device.get('name', '—'), theme.FG),
                 (self._port_val, device.get('port', '—'), theme.FG),
@@ -222,6 +254,9 @@ class PortTab:
             self.copy_btn.configure(state="normal")
             hint = ("FDP can pass through switches. Confirm the advertised port and IP before use."
                     if protocol == "FDP" else "Saved to this session. Use Export results to keep it.")
+            if addresses:
+                hint = (f"This switch advertised {len(addresses)} addresses. "
+                        "Choose which one SSH, Telnet, HTTP and HTTPS use. " + hint)
             self._help.configure(text=hint, text_color=theme.FG_DIM)
             self.status.configure(text=f"Announcement received over {protocol}", text_color=theme.SUCCESS)
             self._state.attachment.record(observation, device)
@@ -276,7 +311,7 @@ class PortTab:
         text = (f"Switch: {d.get('name', 'Unknown')} | "
                 f"Port: {port} | "
                 f"Model: {d.get('model') or d.get('description') or 'Unknown'} | "
-                f"IP: {d.get('ip', 'Unknown')} | "
+                f"IP: {address_text(d)} | "
                 f"Protocol: {d.get('protocol', 'Unknown')}")
         widgets.copy_to_clipboard(self._root, text, "Connection details copied")
 

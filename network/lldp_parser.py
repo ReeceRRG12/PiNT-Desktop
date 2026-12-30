@@ -1,7 +1,8 @@
-from ipaddress import IPv4Address
+from collections import defaultdict
 import struct
 
-from network.discovery import payload_offset
+from network.discovery import (first_line, payload_offset, readable, set_addresses, settle,
+                               usable_address)
 
 # Port ID subtypes, IEEE 802.1AB
 INTERFACE_ALIAS = 1
@@ -11,20 +12,18 @@ LOCALLY_ASSIGNED = 7
 
 
 def parse_lldp(pkt):
+    """Read one announcement. An optional field that is damaged does not hide the rest."""
     raw = bytes(pkt)
-    device = {"protocol": "LLDP"}
-
     pos = payload_offset(raw)
     if pos is None or raw[pos:pos+2] != b"\x88\xcc":
         return None
     pos += 2
     mandatory = 1
-    seen = set()
-    addresses = set()
+    found = defaultdict(set)
+    addresses = []
 
     port_id = ""
     port_id_subtype = 0
-    port_description = ""
 
     while pos + 2 <= len(raw):
         header = struct.unpack_from("!H", raw, pos)[0]
@@ -32,89 +31,52 @@ def parse_lldp(pkt):
         tlv_len  = header & 0x1FF
         pos += 2
 
-        if tlv_type == 0:
-            if tlv_len or mandatory != 4:
-                return None
+        # Some switches leave out the End marker. Keep what came before a field that was cut short.
+        if tlv_type == 0 or pos + tlv_len > len(raw):
             break
-        if pos + tlv_len > len(raw):
-            return None
-        if mandatory <= 3:
-            if tlv_type != mandatory:
-                return None
-            mandatory += 1
-        if tlv_type <= 7:
-            if tlv_type in seen:
-                return None
-            seen.add(tlv_type)
-
         value = raw[pos: pos + tlv_len]
         pos += tlv_len
 
-        if tlv_type in (1, 2):
-            if not 2 <= len(value) <= 256 or not 1 <= value[0] <= 7:
+        if mandatory <= 3 or tlv_type <= 3:
+            # Chassis, port and lifetime must come first, in that order and once each.
+            if tlv_type != mandatory or (tlv_type < 3 and not 2 <= tlv_len <= 256):
                 return None
-            if value[0] == (4 if tlv_type == 1 else 3) and len(value) != 7:
-                return None
-            if value[0] == (5 if tlv_type == 1 else 4):
-                if len(value) < 3 or (value[1] in (1, 2) and len(value) != (6 if value[1] == 1 else 18)):
-                    return None
+            mandatory += 1
+
         if tlv_type == 2:  # Port ID
-            port_id_subtype = value[0] if value else 0
+            port_id_subtype = value[0]
             if port_id_subtype in (INTERFACE_ALIAS, INTERFACE_NAME, LOCALLY_ASSIGNED):
-                try:
-                    port_id = value[1:].decode().strip()
-                except UnicodeError:
-                    return None
-                if not port_id or not port_id.isprintable():
-                    return None
+                port_id = readable(value[1:])
             elif port_id_subtype == MAC_ADDRESS and len(value) == 7:
                 port_id = value[1:].hex(":").upper()
 
-        elif tlv_type == 3 and (len(value) != 2 or value == b"\x00\x00"):
+        elif tlv_type == 3 and (tlv_len < 2 or value[:2] == b"\x00\x00"):
             return None  # A zero lifetime withdraws this neighbour.
 
-        elif tlv_type == 4:  # Port Description
-            port_description = value.decode("utf-8", errors="ignore").strip()
+        elif tlv_type == 4:
+            found["port_description"].add(readable(value))
 
-        elif tlv_type == 5:  # System Name
-            device["name"] = value.decode("utf-8", errors="ignore").strip()
+        elif tlv_type == 5:
+            found["name"].add(readable(value))
 
-        elif tlv_type == 6:  # System Description
-            raw_desc = value.decode("utf-8", errors="ignore").strip()
+        elif tlv_type == 6:
             # Trim kernel strings — take only the first line
-            device["description"] = raw_desc.splitlines()[0][:80] if raw_desc else ""
+            found["description"].add(first_line(value)[:80])
 
-        elif tlv_type == 7 and len(value) != 4:
-            return None
-        elif tlv_type == 8:
-            # Address length includes its family, then subtype, interface number and OID.
-            if not value or not 2 <= value[0] <= 32:
-                return None
-            oid = 6 + value[0]
-            if (oid >= len(value) or value[oid] > 128 or oid + 1 + value[oid] != len(value)
-                    or value[1 + value[0]] not in (1, 2, 3)):
-                return None
-            if value[1] == 1:
-                if value[0] != 5:
-                    return None
-                ip = IPv4Address(value[2:6])
-                if not (ip.is_loopback or ip.is_reserved or ip.is_multicast or ip.packed[0] == 0):
-                    addresses.add(str(ip))
-            elif value[1] == 2 and value[0] != 17:
-                return None
-        elif tlv_type == 127:
-            if len(value) < 4:
-                return None
-            if value[:4] == b"\x00\x80\xc2\x01":
-                if len(value) != 6:
-                    return None
-                vlan = int.from_bytes(value[4:], "big")
-                if 1 <= vlan <= 4094 and device.setdefault("vlan", vlan) != vlan:
-                    return None
-    else:
-        return None  # No complete End TLV.
-    if len(addresses) == 1:
-        device["ip"] = addresses.pop()
+        elif tlv_type == 8 and tlv_len >= 6 and value[:2] == b"\x05\x01":
+            # Its length covers the family and four bytes. What follows never changes the address.
+            addresses.append(usable_address(value[2:6]))
+
+        elif tlv_type == 127 and tlv_len >= 6 and value[:4] == b"\x00\x80\xc2\x01":
+            vlan = int.from_bytes(value[4:6], "big")
+            if 1 <= vlan <= 4094:
+                found["vlan"].add(vlan)
+
+    if mandatory <= 3:
+        return None
+    device = {"protocol": "LLDP", **settle(found)}
+    set_addresses(device, addresses)
+    port_description = device.pop("port_description", "")
 
     # An interface name is the real port. The description is often free text set
     # by an administrator. Other ID types can be a bare index or MAC, so there

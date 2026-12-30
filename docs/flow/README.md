@@ -59,7 +59,7 @@ PiNT's animations stop while a speed test runs, so that they cannot affect the r
 
 **Run simulation** is a fixed example in memory. It measures no network speed.
 
-Set `PINT_FLOW_OFFLINE=1` before opening Desktop to disable Flow discovery, live tests, probes, route checks and listeners. The setting applies to Flow only. Other Desktop tools and the updater have their own behaviour.
+Set `PINT_FLOW_OFFLINE=1` before opening Desktop to disable Flow discovery, live tests, probes, route checks and listeners. Any value except `0`, `false`, `no`, `off` or blank counts, with or without spaces around it. The setting applies to Flow only. Other Desktop tools and the updater have their own behaviour.
 
 To check the client without opening Desktop, use the provisioned Python environment with the versions in `requirements.txt`. From the Desktop root run the following.
 

@@ -51,7 +51,7 @@ def _check(result):
 
 
 class _Windows:
-    """Use the interactive desktop's primary token when Desktop is elevated."""
+    """Use the signed-in desktop's own token when PiNT is elevated and the desktop is not."""
 
     def __init__(self):
         self.kernel = ct.WinDLL("kernel32", use_last_error=True)
@@ -96,10 +96,13 @@ class _Windows:
             self.kernel.CloseHandle(process)
 
     def start_standard(self, current, argv, flags):
+        """Return False if the desktop is elevated too, so this user has no standard token."""
         token = self.desktop_token()
         try:
-            if self.elevated(token) or not self.same_user(current, token):
+            if not self.same_user(current, token):
                 raise OSError("No standard desktop token for this user")
+            if self.elevated(token):
+                return False
             startup = _StartupInfo(cb=ct.sizeof(_StartupInfo))
             process = _ProcessInfo()
             # Windows supplies the user's own environment. Pass the executable
@@ -109,6 +112,7 @@ class _Windows:
                 token, 0, argv[0], command, flags, None, None, ct.byref(startup), ct.byref(process)))
             self.kernel.CloseHandle(process.thread)
             self.kernel.CloseHandle(process.process)
+            return True
         finally:
             self.kernel.CloseHandle(token)
 
@@ -122,8 +126,9 @@ def start(argv, env, *, console=False):
         _check(win.kernel.SetDllDirectoryW(None))
     try:
         try:
-            if win.elevated(current):
-                win.start_standard(current, argv, flags)
+            # With User Account Control off, or signed in as the built-in Administrator, everything
+            # on the desktop is elevated. Open the client the way the desktop itself would.
+            if win.elevated(current) and win.start_standard(current, argv, flags):
                 return
         except OSError as error:
             raise RuntimeError("Could not open a terminal without administrator rights. "

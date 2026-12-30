@@ -104,11 +104,11 @@ class TrafficTests(unittest.TestCase):
     def test_sustained_incident_requires_clean_hysteretic_recovery(self):
         self.window(20)
         self.window(15)
-        self.window(50, drops=1)
+        self.window(50, duration=3)
         self.window(14)
         self.assertFalse(self.window(12).incidents)
         first, = self.window(10).incidents
-        self.assertEqual((first.kind, first.start, first.detected), ("Broadcast", 103, 106))
+        self.assertEqual((first.kind, first.start, first.detected), ("Broadcast", 105, 108))
         for n in (20, 20, 20, 8, 8, 8, 7, 7):
             self.assertEqual(self.window(n).incidents, (first,))
         self.window(0, drops=None)
@@ -125,13 +125,56 @@ class TrafficTests(unittest.TestCase):
         self.assertEqual(len(latest.incidents), 2)
         self.assertIsNone(latest.incidents[0].end)
 
-    def test_missing_length_never_completes_trigger_or_recovery(self):
-        for _ in range(5):
+    def test_dropped_packets_cannot_hide_a_storm(self):
+        for drops, reset, quality in ((1, False, "1 local drops"), (140000, False, "140,000 local drops"),
+                                      (None, False, "Drops unknown"), (None, True, "Drop counter reset")):
+            with self.subTest(quality=quality):
+                start, self.data = self.now, Traffic(self.now, LIMITS)
+                for _ in range(2):
+                    self.assertFalse(self.window(10, drops=drops, reset=reset).incidents)
+                for _ in range(4):
+                    r = self.window(10, drops=drops, reset=reset)
+                storm, = r.incidents
+                self.assertEqual((storm.kind, storm.start, storm.detected, storm.end, storm.reason, storm.quality),
+                                 ("Broadcast", start, start + 3, None, "10 packets/s", quality))
+                self.assertFalse(storm.interrupted)
+                self.assertEqual(r.incomplete, len(r.windows))
+                self.assertIsNone(r.windows[-1].readings[0].baseline)
+
+    def test_incomplete_window_below_the_limits_proves_nothing(self):
+        self.window(50)
+        self.window(50, drops=5)
+        self.window(9, drops=5)  # Starts the wait again.
+        self.window(50)
+        self.assertFalse(self.window(50).incidents)
+        self.assertEqual(self.window(50).incidents[0].start, 103)
+        for _ in range(8):
+            storm, = self.window(drops=5).incidents
+        self.assertIsNone(storm.end)
+        self.assertTrue(storm.interrupted)
+        for n, drops in ((0, 0), (0, 0), (0, 1), (0, 0), (0, 0)):
+            self.assertIsNone(self.window(n, drops=drops).incidents[0].end)
+        self.assertEqual(self.window().incidents[0].end, self.now)
+
+    def test_share_treats_every_dropped_packet_as_another_class(self):
+        for drops, flagged in ((0, True), (20, True), (21, False), (None, False)):
+            with self.subTest(drops=drops):
+                self.data = Traffic(self.now, Thresholds(pps=0, bps=0, share=50, minimum=2, seconds=2))
+                self.window(60, other=40, drops=drops)
+                self.assertEqual(bool(self.window(60, other=40, drops=drops).incidents), flagged)
+
+    def test_missing_length_still_counts_packets_but_never_proves_recovery(self):
+        for _ in range(3):
             self.data.add(BROADCAST, None)
             r = self.window(50)
-        self.assertFalse(r.incidents)
+        storm, = r.incidents
+        self.assertEqual((storm.reason, storm.quality), ("10 packets/s", "Bits/s lower bound"))
         self.assertTrue(r.windows[-1].lower_bound)
         self.assertEqual(r.windows[-1].readings[0].size, 5000 + len(BROADCAST))
+        for _ in range(6):
+            self.data.add(BROADCAST, None)
+            r = self.window()
+        self.assertIsNone(r.incidents[0].end)
 
     def test_multiple_sources_and_exact_remainder(self):
         for i in range(SOURCE_LIMIT + 6):
@@ -181,4 +224,5 @@ class TrafficTests(unittest.TestCase):
         self.assertIn("Source,MAC-1,10,1000", csv)
         self.assertIn("MAC-1 (10) / MAC-2 (1)", csv)
         self.assertIn("Suspected storm", csv)
+        self.assertIn("Quality at detection", csv)
         self.assertEqual(csv, redacted_csv(r))

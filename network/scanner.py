@@ -23,7 +23,7 @@ PORT_FILTER = (
 
 
 def _identifies_switch(device):
-    fields = ("name", "ip") if device.get("port_is_mac") else ("name", "ip", "port")
+    fields = ("name", "ip", "ips") if device.get("port_is_mac") else ("name", "ip", "ips", "port")
     return any(device.get(key) not in (None, "", "Unknown") for key in fields)
 
 
@@ -64,7 +64,9 @@ def scan(callback, timeout=30, iface=None, error_callback=None, cancel=None):
         adapter = adapters.find(iface)
         if cancel and cancel.is_set():
             return
-        sniff(iface=adapter, filter=PORT_FILTER, promisc=False, prn=handle,
+        # Nothing joins the groups that switches announce to, so many cards only pass
+        # these frames on in promiscuous mode. The filter still admits nothing else.
+        sniff(iface=adapter, filter=PORT_FILTER, promisc=True, prn=handle,
               stop_filter=lambda pkt: result is not None or bool(cancel and cancel.is_set()),
               store=False, timeout=timeout)
     except Exception as exc:

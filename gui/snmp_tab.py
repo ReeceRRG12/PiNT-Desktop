@@ -93,8 +93,7 @@ class SnmpTab:
 
     def reset_scan(self):
         self._results = []
-        for row in self._tree.get_children():
-            self._tree.delete(row)
+        self._tree.delete(*self._tree.get_children())
         self._detail.configure(text="")
         self._progress.stop()
         self._query_btn.configure(state="normal")
@@ -135,8 +134,7 @@ class SnmpTab:
         self._copy_btn.configure(state="disabled")
         self._status.configure(
             text=f"{op} {oid} on {host}", text_color=theme.ACCENT)
-        for row in self._tree.get_children():
-            self._tree.delete(row)
+        self._tree.delete(*self._tree.get_children())
         self._results = []
         self._detail.configure(text="")
         self._progress.start(10)

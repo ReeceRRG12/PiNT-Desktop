@@ -2,7 +2,7 @@
 
 import struct
 
-from network.discovery import counted_addresses, payload_offset
+from network.discovery import counted_addresses, payload_offset, set_addresses
 
 
 # lldpd and Wireshark use the multicast address. The FastIron guide also
@@ -39,7 +39,7 @@ def parse_fdp(pkt):
         return None
     pos += 12  # LLC/SNAP, version, hold time and checksum
     device = {"protocol": "FDP", "ttl": hold}
-    addresses = set()
+    addresses = []
     unknown_address = False
     native_vlan = None
     while pos < end:
@@ -69,12 +69,12 @@ def parse_fdp(pkt):
             device[key] = text
         elif kind == 2:
             # Some Net TLVs have an opaque prefix. Never guess an address
-            # from a byte offset or use a partial list to choose a target.
+            # from a byte offset or offer part of a list.
             found = counted_addresses(value)
             if found is None:
                 unknown_address = True
             else:
-                addresses.update(found)
+                addresses += found
         elif kind == 0x0102:  # Tagging info, distinct from CDP TLV 10
             if len(value) < 4:
                 return None
@@ -87,6 +87,6 @@ def parse_fdp(pkt):
 
     if any(device.get(field, "").casefold() in ("", "unknown") for field in ("name", "port")):
         return None
-    if not unknown_address and len(addresses) == 1:
-        device["ip"] = addresses.pop()
+    if not unknown_address:
+        set_addresses(device, addresses)
     return device

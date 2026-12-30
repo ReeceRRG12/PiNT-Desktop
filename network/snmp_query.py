@@ -321,8 +321,10 @@ def snmp_get(host, community, oid, port=161, version=1, timeout=3, iface=None, c
             sock.close()
 
 
-WALK_ROWS = 1024
-WALK_SECONDS = 60
+# Bounds for a device that never stops answering. The interface table has 22 rows for every port
+# and VLAN interface, so a stack of eight 48-port switches needs about 10,000.
+WALK_ROWS = 25000
+WALK_SECONDS = 300
 
 
 def snmp_walk(host, community, base_oid, port=161, version=1,
@@ -346,8 +348,8 @@ def snmp_walk(host, community, base_oid, port=161, version=1,
             if cancel and cancel.is_set():
                 return
             remaining = deadline - time.monotonic()
-            if rows >= WALK_ROWS or remaining <= 0:
-                raise ValueError(f"WALK incomplete. Limit of {WALK_ROWS} rows or {WALK_SECONDS} seconds reached.")
+            if remaining <= 0:
+                raise ValueError(f"WALK incomplete. It was still running after {WALK_SECONDS // 60} minutes.")
             req_id = (req_id + 1) & 0x7FFFFFFF
             packet = _build_packet(0xA1, req_id, community, current, version)
             if sock is None:
@@ -366,6 +368,8 @@ def snmp_walk(host, community, base_oid, port=161, version=1,
                 break
             if oid_parts <= current_parts:
                 raise ValueError("SNMP WALK returned a repeated or backwards OID")
+            if rows == WALK_ROWS:
+                raise ValueError(f"WALK incomplete. This table has more than {WALK_ROWS:,} rows.")
             if row_callback:
                 row_callback(oid_str, val_str, None)
             rows += 1
