@@ -188,7 +188,7 @@ class AdapterMetadataTests(unittest.TestCase):
                 with self.subTest(target=target), self.assertRaises(ValueError):
                     prepare(link, FIRST, target, "5202").check_local(link)
             cached = Row(conf=Row(ifaces={"old": Row(name="en7", ip=FIRST)}))
-            with patch.dict(sys.modules, {"scapy.all": cached}):
+            with patch.dict(sys.modules, {"network.capture_backend": Row(scapy=cached)}):
                 self.assertFalse(flow_path.snapshot("old", native=True).addresses)
             with patch.object(sys, "platform", "win32"), patch.object(
                     flow_path, "_windows_alias", side_effect=["en7", "gone"]):

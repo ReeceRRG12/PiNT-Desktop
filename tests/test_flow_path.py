@@ -133,7 +133,8 @@ class SnapshotTests(unittest.TestCase):
 
     def test_duplicate_address_and_capture_mapping(self):
         iface = Row(name='unmatched', mac='00:11:22:33:44:55', ip='198.51.100.1')
-        with patch.dict(sys.modules, {'scapy.all': Row(conf=Row(ifaces={'cap': iface, 'en1': iface}))}):
+        cached = Row(conf=Row(ifaces={'cap': iface, 'en1': iface}))
+        with patch.dict(sys.modules, {'network.capture_backend': Row(scapy=cached)}):
             self.assertEqual(path.snapshot('cap').name, 'en7')
             with patch.object(sys, 'platform', 'darwin'):
                 self.assertFalse(path.snapshot('en1').name)
