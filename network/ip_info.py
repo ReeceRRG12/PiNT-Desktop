@@ -1,5 +1,6 @@
 import socket
 import secrets
+from network import capture_backend  # Install the read-only policy before Scapy loads.
 from scapy.all import (
     sniff, sendp, Ether, IP, UDP, BOOTP, DHCP,
     get_if_hwaddr, get_if_addr
@@ -49,7 +50,7 @@ def get_ip_config(iface=None):
 
 # ── DHCP option sniffer ───────────────────────────────────────────────────────
 
-def get_dhcp_options(timeout=10, iface=None):
+def get_dhcp_options(timeout=10, iface=None, cancel=None):
     """
     Send a DHCP INFORM packet and sniff the ACK to get full scope options.
     Returns a list of (option_number, label, value, flag) tuples.
@@ -107,7 +108,8 @@ def get_dhcp_options(timeout=10, iface=None):
             timeout=timeout,
             store=True,
             # Open the capture socket before sending, so a fast ACK is not lost.
-            started_callback=lambda: sendp(dhcp_inform, iface=iface, verbose=False)
+            started_callback=lambda: None if cancel and cancel.is_set() else
+            sendp(dhcp_inform, iface=iface, verbose=False)
         )
 
         if not result:

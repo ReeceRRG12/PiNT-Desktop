@@ -106,7 +106,8 @@ def _build_port_sheet(wb, port_scans):
     ws.sheet_properties.tabColor = "00D4FF"
 
     headers = ["Timestamp", "Protocol", "Switch", "Port",
-               "Model / Description", "Management IP", "VLAN", "Port Detail"]
+               "Model / Description", "Advertised IP", "VLAN", "Port Detail",
+               "Adapter", "Observed UTC"]
 
     _apply_header_row(ws, 1, headers)
     _freeze(ws)
@@ -122,8 +123,9 @@ def _build_port_sheet(wb, port_scans):
             entry["ip"],
             entry["vlan"],
             entry["port_detail"],
+            entry.get("adapter", ""), entry.get("observed_at", ""),
         ]
-        colours = [C_FG_DEFAULT, proto_colour] + [C_FG_DEFAULT] * 6
+        colours = [C_FG_DEFAULT, proto_colour] + [C_FG_DEFAULT] * 8
         _apply_data_row(ws, i, values, colours)
 
     # Summary row at the bottom
@@ -206,7 +208,7 @@ def _build_mdns_sheet(wb, mdns_scans):
     _tab_colour(ws, "FF9500")
 
     headers = ["Scan #", "Timestamp", "Device Name", "Service Type",
-               "IP Address", "Raw String"]
+               "IP Address", "Raw String", "Adapter"]
 
     _apply_header_row(ws, 1, headers)
     _freeze(ws)
@@ -221,6 +223,7 @@ def _build_mdns_sheet(wb, mdns_scans):
                 device.get("type", ""),
                 device.get("ip", ""),
                 device.get("raw", ""),
+                scan.get("adapter", ""),
             ]
             _apply_data_row(ws, row, values)
             row += 1
@@ -273,7 +276,7 @@ def export_xlsx(session, filepath):
     # Cover metadata in the Port Scans sheet
     ws = wb["Port Scans"]
     meta_row = 1
-    ws.cell(row=meta_row, column=9,
+    ws.cell(row=meta_row, column=11,
             value=f"PiNT Export — {datetime.now().strftime('%d %b %Y %H:%M')}").font = \
         _font(C_HEADER_FG, bold=True)
 
@@ -321,7 +324,7 @@ def export_csv(session, filepath):
     with open(filepath, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(["Timestamp", "Protocol", "Switch", "Port",
-                          "Model / Description", "Management IP", "VLAN"])
+                          "Model / Description", "Advertised IP", "VLAN", "Adapter", "Observed UTC"])
         for entry in session.port_scans:
             writer.writerow([csv_text(value) for value in [
                 entry["timestamp"],
@@ -331,4 +334,5 @@ def export_csv(session, filepath):
                 entry["model"],
                 entry["ip"],
                 entry["vlan"],
+                entry.get("adapter", ""), entry.get("observed_at", ""),
             ]])

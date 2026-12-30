@@ -2,6 +2,7 @@ from datetime import datetime
 import threading
 
 import customtkinter as ctk
+from gui.scan_run import Run, post
 from gui import theme, widgets
 
 _FLAGS = {"standard": theme.SUCCESS, "notable": theme.WARNING, "unknown": theme.FG_HINT}
@@ -43,6 +44,13 @@ class IpTab:
 
     # ── Scan ──────────────────────────────────────────────────────────────────
 
+    def reset_scan(self):
+        self._progress.stop()
+        for child in self._inner.winfo_children():
+            child.destroy()
+        self.scan_btn.configure(state="normal")
+        self.status.configure(text="Read the adapter again for current details.", text_color=theme.FG_DIM)
+
     def start_scan(self):
         self._session_generation = self._state.session.generation
         self.scan_btn.configure(state="disabled")
@@ -53,18 +61,24 @@ class IpTab:
             w.destroy()
         self._progress.start()
         # Capture selection now so adapter changes cannot mix two networks.
+        run = Run(self)
         threading.Thread(target=self._run_scan,
-                         args=(self._state.selected_iface,), daemon=True).start()
+                         args=(self._state.selected_iface, run), daemon=True).start()
 
-    def _run_scan(self, iface):
+    def _run_scan(self, iface, run=None):
+        cancel = run.cancel if run else None
+        if cancel and cancel.is_set():
+            return
         try:
             from network.ip_info import get_ip_config, get_dhcp_options
             ip_data = get_ip_config(iface)
-            dhcp_opts = (get_dhcp_options(timeout=10, iface=ip_data.get("interface", iface))
+            if cancel and cancel.is_set():
+                return
+            dhcp_opts = (get_dhcp_options(timeout=10, iface=ip_data.get("interface", iface), cancel=cancel)
                          if ip_data.get("dhcp_enabled") is True and not ip_data.get("error") else [])
         except Exception as exc:
             ip_data, dhcp_opts = {"error": str(exc)}, []
-        self._root.after(0, self._update_ui, ip_data, dhcp_opts)
+        post(self, run, self._update_ui, ip_data, dhcp_opts)
 
     def _update_ui(self, ip_data, dhcp_opts):
         self._progress.stop()

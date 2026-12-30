@@ -19,6 +19,7 @@ from gui.export_tab   import ExportTab
 from gui.monitor_tab  import MonitorTab
 from gui.flow_tab import FlowTab
 from gui.tap_tab import TapTab
+from gui.listener_tab import ListenerTab
 from network.flow_path import Attachment
 from gui.settings_tab import SettingsTab
 from gui.arp_tab      import ArpTab
@@ -45,6 +46,7 @@ class PiNTApp:
     PAGE_TITLES = {
         "port": "Identify switch port", "mdns": "Discover services",
         "arp": "Find network devices", "ip": "IP & DHCP details",
+        "listener": "PiNT Listener",
         "monitor": "Monitor connection", "portscan": "Scan TCP ports",
         "flow": "PiNT Flow", "tap": "PiNT Tap: AV over IP",
         "snmp": "Query SNMP", "export": "Session & export",
@@ -66,7 +68,9 @@ class PiNTApp:
         self._state = AppState(selected_iface=None, session=SessionManager())
         wanted = self._state.settings.animations
         motion.allow(native.animations_wanted() if wanted is None else wanted)
-        self._state.selected_iface = InterfacePicker(root).result
+        picker = InterfacePicker(root)
+        self._state.selected_iface = picker.result
+        self._state.capture_identity = getattr(picker, "identity", None)
 
         self._active_panel = None
         self._panels       = {}
@@ -131,19 +135,24 @@ class PiNTApp:
             self._panels[key] = tk.Frame(body, bg=theme.BG)
             return self._panels[key]
 
-        port = PortTab(_panel("port"), self.root, self._state)
+        self._port_tab = port = PortTab(_panel("port"), self.root, self._state)
         mdns = MdnsTab(_panel("mdns"), self.root, self._state)
         ip = IpTab(_panel("ip"), self.root, self._state)
         self._monitor_tab = MonitorTab(_panel("monitor"), self.root, self._state)
         self._arp_tab = ArpTab(_panel("arp"), self.root, self._state)
+        self._listener_tab = ListenerTab(_panel("listener"), self.root, self._state,
+                                         lambda running: self._rail.mark("listener", running))
         scan = PortScanTab(_panel("portscan"), self.root, self._state)
         snmp = SnmpTab(_panel("snmp"), self.root, self._state)
+        self._scan_tabs = (port, mdns, ip, self._arp_tab, scan, snmp)
+        self._session_generation = self._state.session.generation
+        self._state.session.register_listener(self._session_changed)
         self._tap_tab = TapTab(_panel("tap"), self.root, self._state, self._tap_status)
         other_tools = (port.scan_btn, mdns.scan_btn, ip.scan_btn, self._arp_tab._scan_btn,
                        scan._scan_btn, snmp._query_btn)
         self._flow_tab = FlowTab(
             _panel("flow"), self.root, self._state, self._flow_status,
-            lambda: self._tap_tab.busy or any(
+            lambda: self._tap_tab.busy or self._listener_tab.busy or any(
                 btn.cget("state") == "disabled" for btn in other_tools),
             lambda: self._navigate("export"), tap_checking=lambda: self._tap_tab.checking,
             av_period=self._tap_tab.av_period)
@@ -202,6 +211,8 @@ class PiNTApp:
         self.root.title(f"PiNT — {self.PAGE_TITLES[key]}")
         if key == "tap":
             self._tap_tab.on_show()
+        if key == "listener":
+            self._listener_tab.on_show()
         if key == "arp":
             self._arp_tab.on_show()
         self._adapter.show(get_iface_display(self._state.selected_iface))
@@ -236,7 +247,20 @@ class PiNTApp:
         self._navigate("flow")
         self._flow_tab.show_active()
 
+    def _session_changed(self):
+        if self._session_generation != self._state.session.generation:
+            self._session_generation = self._state.session.generation
+            self._reset_tools()
+
+    def _reset_tools(self):
+        from gui.scan_run import invalidate
+        for tab in getattr(self, "_scan_tabs", ()):
+            invalidate(tab)
+            tab.reset_scan()
+
     def _close(self):
+        self._reset_tools()
+        self._listener_tab.shutdown()
         self._flow_tab.shutdown()
         self._tap_tab.shutdown()
         self.root.destroy()
@@ -246,14 +270,19 @@ class PiNTApp:
         if getattr(picker, "cancelled", False):
             return
         previous = self._state.selected_iface
+        identity = getattr(picker, "identity", None)
+        replaced = getattr(self._state, "capture_identity", None) != identity
+        self._state.capture_identity = identity
         self._state.selected_iface = picker.result
         self._adapter.show(get_iface_display(self._state.selected_iface))
-        if previous != picker.result:
+        if previous != picker.result or replaced:
+            self._state.adapter_generation = getattr(self._state, "adapter_generation", 0) + 1
+            self._reset_tools()
             if hasattr(self, "_flow_tab"):
-                self._state.adapter_generation += 1
                 self._flow_tab.on_interface_changed()
             self._monitor_tab._stop()
             self._tap_tab.on_interface_changed()
+            self._listener_tab.on_interface_changed()
             self._arp_tab.on_interface_changed()
 
 
@@ -267,7 +296,7 @@ def check_npcap(parent):
     if os.path.isdir(os.path.join(windows, "System32", "Npcap")):
         return True
     if mb.askyesno("Packet capture setup", parent=parent,
-                    message="Port ID, ARP, mDNS and PiNT Tap need Npcap. "
+                    message="Port ID, ARP Scanner, mDNS, PiNT Listener and PiNT Tap need Npcap. "
                             "PiNT Flow, TCP and SNMP tools work without it.\n\n"
                             "Open the official Npcap download page? "
                             "Restart PiNT after installing it."):
@@ -291,6 +320,7 @@ if __name__ == "__main__":
     try:
         root.mainloop()
     finally:
+        app._listener_tab.stop_workers()
         app._flow_tab.stop_workers()
         app._tap_tab.stop_workers()
 

@@ -44,7 +44,7 @@ BODY = (DEVICE + addresses(IP) + PORT + tlv(4, b"Switch") +
         tlv(0x0101, b"\x02") + tlv(0x0102, bytes.fromhex("002a8100")))
 FDP = frame(BODY)
 CDP = frame(DEVICE + PORT, cisco=True, version=2)
-LLDP = (bytes.fromhex("0180c200000e02000000001088cc") +
+LLDP = (bytes.fromhex("0180c200000e02000000001088cc020704020000000010") +
         b"\x04\x10\x05ethernet 1/2/24\x06\x02\x00\x78\x0a\x0estudio.example\x00\x00")
 
 
@@ -121,6 +121,7 @@ class CaptureTests(unittest.TestCase):
     def replay(self, *frames, overrun=False):
         def feed(**options):
             self.assertFalse(options["store"])
+            self.assertIs(options["promisc"], False)
             self.assertEqual(options["iface"], "fixture")
             for mac in ("01:e0:52:cc:cc:cc", "00:00:00:cc:cc:cc", "01:00:0c:cc:cc:cc"):
                 self.assertIn("ether dst " + mac, options["filter"])
@@ -136,6 +137,29 @@ class CaptureTests(unittest.TestCase):
             scanner.scan(done, iface="fixture")
         done.assert_called_once()
         return done.call_args.args[0]
+
+    def test_legacy_tags_padding_malformed_order_and_mandatory_fields(self):
+        for raw, protocol in ((LLDP, "LLDP"), (CDP, "CDP")):
+            for tags in ("", "81000011", "88a800118100000a"):
+                tagged = raw[:12] + bytes.fromhex(tags) + raw[12:]
+                self.assertEqual(self.replay(Ether(tagged + bytes(8)), FDP)["protocol"], protocol)
+                for end in range(len(tagged)):
+                    self.assertEqual(self.replay(tagged[:end], FDP)["protocol"], "FDP")
+        short = frame(DEVICE, cisco=True) + PORT + addresses(IP)
+        invalid = (short, frame(DEVICE + PORT + b"\0", cisco=True), LLDP[:14] + LLDP[23:],
+                   LLDP[:-2] + b"\x10\x01\x05\0\0", LLDP[:-2] + b"\0\x01x")
+        for packet in invalid:
+            self.assertEqual(self.replay(Ether(packet), Ether(FDP))["protocol"], "FDP")
+        minimal = LLDP[:45] + bytes(2)
+        self.assertEqual(self.replay(minimal)["port"], "ethernet 1/2/24")
+        self.assertNotIn("name", self.replay(minimal))
+
+    def test_auto_capture_supplies_observation_time_and_adapter(self):
+        packet = Ether(FDP)
+        packet.time = 985.25
+        result = self.replay(packet)
+        self.assertEqual(result["capture_iface"], "fixture")
+        self.assertEqual(result["observed_at"], "1970-01-01T00:16:25.250000+00:00")
 
     def test_first_usable_result_wins_without_overwriting_or_merging(self):
         for first, label in ((FDP, "FDP"), (CDP, "CDP"), (LLDP, "LLDP")):
@@ -202,9 +226,12 @@ class PortEvidenceTests(unittest.TestCase):
                 _, row = list(csv.reader(f))
             expected = ["FDP", "studio.example", "ethernet 1/2/24", "ICX sample / FastIron sample", "192.0.2.17"]
             self.assertEqual(row[1:6], expected)
+            self.assertEqual(row[7:], ["wired", self.snap.utc])
             book = load_workbook(xlsx_path)
             try:
-                self.assertEqual([c.value for c in book["Port Scans"][2]][1:6], expected)
+                values = [c.value for c in book["Port Scans"][2]]
+                self.assertEqual(values[1:6], expected)
+                self.assertEqual(values[8:10], ["wired", self.snap.utc])
             finally:
                 book.close()
 
@@ -254,6 +281,54 @@ class PortEvidenceTests(unittest.TestCase):
             self.assertEqual(link.check(self.snap), {})
             link.record(self.snap, self.dev)
             self.assertFalse(link.active)
+
+    def test_all_actions_invalidated_by_picker_or_session_clear(self):
+        from pint import PiNTApp
+        from gui.scan_run import Run, post
+        app = PiNTApp.__new__(PiNTApp)
+        app._state = self.tab._state
+        app._scan_tabs = (self.tab,)
+        app._session_generation = 0
+        self.session.register_listener(app._session_changed)
+        for attr in ("root", "_adapter", "_flow_tab", "_monitor_tab", "_tap_tab", "_listener_tab", "_arp_tab"):
+            setattr(app, attr, Mock())
+        with (patch("pint.InterfacePicker") as picker, patch("pint.get_iface_display"),
+              patch("gui.port_tab.webbrowser.open") as web, patch("gui.port_tab.launch_terminal") as launch,
+              patch("gui.port_tab.widgets.copy_to_clipboard") as copy):
+            picker.return_value = SimpleNamespace(result="next")
+            for protocol in ("CDP", "FDP", "LLDP"):
+                for clear in (False, True):
+                    app._state.selected_iface = "wired"
+                    self.tab._scan_generation = app._state.adapter_generation
+                    self.tab._session_generation = self.session.generation
+                    run = Run(self.tab)
+                    self.tab._update_ui(dict(self.dev, protocol=protocol), self.snap)
+                    self.assertTrue(self.tab._mgmt_ip())
+                    late = Mock()
+                    post(self.tab, run, late, "stale")
+                    queued = self.tab._root.after.call_args.args[1]
+                    if clear:
+                        self.session.clear()
+                    else:
+                        app._change_interface()
+                    queued()
+                    late.assert_not_called()
+                    self.assertFalse(self.tab._device)
+                    self.assertFalse(self.tab._card_value(self.tab._ip_val))
+                    self.tab._open_https()
+                    self.tab._launch_ssh()
+                    self.tab.copy_to_clipboard()
+            for action in (web, launch, copy):
+                action.assert_not_called()
+
+    def test_auto_detect_uses_resolved_interface_and_original_time(self):
+        device = dict(self.dev, capture_iface="actual", observed_at="2026-03-01T09:00:00+00:00")
+        self.tab._root.after.side_effect = lambda delay, fn, *args: fn(*args) if not delay else None
+        with patch("gui.port_tab.snapshot", return_value=self.snap) as lookup:
+            self.tab._handle_result(device)
+        lookup.assert_called_once_with("actual")
+        entry, = self.session.port_scans
+        self.assertEqual((entry["adapter"], entry["observed_at"]), ("wired", device["observed_at"]))
 
     def test_changing_adapter_invalidates_quick_launch(self):
         self.tab._update_ui(self.dev, self.snap)

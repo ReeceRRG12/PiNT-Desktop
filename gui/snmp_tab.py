@@ -2,6 +2,7 @@ import tkinter as tk
 import threading
 
 import customtkinter as ctk
+from gui.scan_run import Run, post
 from gui import theme, widgets
 from network.snmp_query import COMMON_OIDS
 
@@ -49,6 +50,8 @@ class SnmpTab:
 
         self._query_btn = widgets.primary_button(top, "Query", self._start_query)
         self._query_btn.pack(side="right")
+        self._cancel_btn = widgets.secondary_button(top, "Cancel", self._cancel, state="disabled")
+        self._cancel_btn.pack(side="right", padx=(0, 8))
 
         self._status = widgets.toolbar_status(top, "Enter a host and press Query")
 
@@ -88,6 +91,23 @@ class SnmpTab:
 
     # ── Query ─────────────────────────────────────────────────────────────────
 
+    def reset_scan(self):
+        self._results = []
+        for row in self._tree.get_children():
+            self._tree.delete(row)
+        self._detail.configure(text="")
+        self._progress.stop()
+        self._query_btn.configure(state="normal")
+        self._copy_btn.configure(state="disabled")
+        self._status.configure(text="Ready for a new scan", text_color=theme.FG_DIM)
+        self._cancel_btn.configure(state="disabled")
+
+    def _cancel(self):
+        from gui.scan_run import invalidate
+        invalidate(self)
+        self.reset_scan()
+        self._status.configure(text="Cancelled. Pending results discarded.", text_color=theme.FG_DIM)
+
     def _start_query(self):
         host      = self._host_var.get().strip()
         community = self._community_var.get().strip()
@@ -121,20 +141,25 @@ class SnmpTab:
         self._detail.configure(text="")
         self._progress.start(10)
 
+        self._cancel_btn.configure(state="normal")
+        run = Run(self)
         threading.Thread(
             target=self._run_query,
-            args=(host, community, oid, port, version, op, self._state.selected_iface),
+            args=(host, community, oid, port, version, op, self._state.selected_iface, run),
             daemon=True).start()
 
-    def _run_query(self, host, community, oid, port, version, op, iface=None):
+    def _run_query(self, host, community, oid, port, version, op, iface=None, run=None):
+        cancel = run.cancel if run else None
+        if cancel and cancel.is_set():
+            return
         from network.snmp_query import snmp_get, snmp_walk
 
         if op == "GET":
-            value, err = snmp_get(host, community, oid, port=port, version=version, iface=iface)
+            value, err = snmp_get(host, community, oid, port=port, version=version, iface=iface, cancel=cancel)
             if err:
-                self._root.after(0, self._finish_error, err)
+                post(self, run, self._finish_error, err)
             else:
-                self._root.after(0, self._update_ui, [(oid, value)])
+                post(self, run, self._update_ui, [(oid, value)])
         else:
             rows = []
             errors = []
@@ -146,12 +171,12 @@ class SnmpTab:
                     rows.append((o, v))
 
             snmp_walk(host, community, oid, port=port, version=version,
-                      row_callback=_row, iface=iface)
+                      row_callback=_row, iface=iface, cancel=cancel)
 
             if errors and not rows:
-                self._root.after(0, self._finish_error, errors[0])
+                post(self, run, self._finish_error, errors[0])
             else:
-                self._root.after(0, self._update_ui, rows, errors[0] if errors else None)
+                post(self, run, self._update_ui, rows, errors[0] if errors else None)
 
     def _update_ui(self, rows, error=None):
         self._progress.stop()
@@ -165,6 +190,7 @@ class SnmpTab:
             text_color=theme.WARNING if error else theme.SUCCESS if count > 0 else theme.FG_DIM)
         if error:
             self._detail.configure(text=error)
+        self._cancel_btn.configure(state="disabled")
         self._query_btn.configure(state="normal")
         if rows:
             self._copy_btn.configure(state="normal")
@@ -172,6 +198,7 @@ class SnmpTab:
     def _finish_error(self, msg):
         self._progress.stop()
         self._status.configure(text=f"Error: {msg}", text_color=theme.ERROR)
+        self._cancel_btn.configure(state="disabled")
         self._query_btn.configure(state="normal")
 
     # ── Events ────────────────────────────────────────────────────────────────

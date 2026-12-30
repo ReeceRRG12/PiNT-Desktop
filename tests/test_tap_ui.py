@@ -461,7 +461,7 @@ class AppWiringTests(unittest.TestCase):
 
     def test_sidebar_marks_a_running_tap_and_close_stops_it(self):
         app = PiNTApp.__new__(PiNTApp)
-        app.root, app._tap_tab, app._flow_tab = Mock(), Mock(), Mock()
+        app.root, app._tap_tab, app._flow_tab, app._listener_tab = Mock(), Mock(), Mock(), Mock()
         rail = app._rail = Rail.__new__(Rail)
         rail._running, rail._lights, rail._tops, rail._row = set(), {}, {"flow": 300, "tap": 338}, 38
         rail._stop_lights, rail.delete, rail.winfo_width, rail.px = Mock(), Mock(), lambda: 220, lambda size: size
@@ -477,6 +477,7 @@ class AppWiringTests(unittest.TestCase):
         self.assertEqual(rail._lights, {})
         app._close()
         app._tap_tab.shutdown.assert_called_once_with()
+        app._listener_tab.shutdown.assert_called_once_with()
         app.root.destroy.assert_called_once_with()
 
 

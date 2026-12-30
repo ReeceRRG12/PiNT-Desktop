@@ -20,6 +20,7 @@ def cdp_packet(addresses):
     """Ethernet / LLC SNAP / CDPv2 with an Address TLV."""
     value = struct.pack("!I", len(addresses)) + b"".join(addresses)
     tlv = struct.pack("!HH", 2, len(value) + 4) + value
+    tlv = bytes.fromhex("000100067377000300063031") + tlv
     payload = b"\xaa\xaa\x03\x00\x00\x0c\x20\x00\x02\xb4\x00\x00" + tlv
     ethernet = bytes.fromhex("01000ccccccc020000000001") + struct.pack("!H", len(payload))
     return ethernet + payload
@@ -45,11 +46,11 @@ class CdpTests(unittest.TestCase):
 
     def test_truncated_address_is_not_reported(self):
         packet = cdp_packet([b"\x01\x01\xcc\x00\x04\xc0\xa8"])
-        self.assertNotIn("ip", parse_cdp(packet))
+        self.assertIsNone(parse_cdp(packet))
 
     def test_truncated_tlv_is_not_reported(self):
         packet = cdp_packet([cdp_address(1, b"\xcc", socket.inet_aton("192.168.1.10"))])
-        self.assertNotIn("ip", parse_cdp(packet[:-1]))
+        self.assertIsNone(parse_cdp(packet[:-1]))
 
 
 class SnmpTests(unittest.TestCase):

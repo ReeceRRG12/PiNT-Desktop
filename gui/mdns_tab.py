@@ -6,6 +6,7 @@ import os
 from datetime import datetime
 
 import customtkinter as ctk
+from gui.scan_run import Run, post
 from gui import theme, widgets
 
 
@@ -78,6 +79,17 @@ class MdnsTab:
 
     # ── Scan ──────────────────────────────────────────────────────────────────
 
+    def reset_scan(self):
+        self._results = []
+        for row in self._tree.get_children():
+            self._tree.delete(row)
+        self._detail.configure(text="")
+        self._progress.stop()
+        self.scan_btn.configure(state="normal")
+        self.copy_btn.configure(state="disabled")
+        self.status.configure(text="Ready for a new scan", text_color=theme.FG_DIM)
+        self.export_btn.configure(state="disabled")
+
     def start_scan(self):
         timeout = self._state.settings.mdns_timeout
         self._session_generation = self._state.session.generation
@@ -92,18 +104,25 @@ class MdnsTab:
         self._results = []
         self._detail.configure(text="")
         self._progress.start(10)
+        run = Run(self)
         threading.Thread(target=self._run_scan,
-                         args=(timeout, self._state.selected_iface), daemon=True).start()
+                         args=(timeout, self._state.selected_iface, run), daemon=True).start()
 
-    def _run_scan(self, timeout, iface):
+    def _run_scan(self, timeout, iface, run=None):
+        cancel = run.cancel if run else None
+        if cancel and cancel.is_set():
+            return
         warnings = []
         try:
             from network.mdns_scanner import scan_mdns
-            scan_mdns(lambda devices: self._handle_result(devices, "".join(warnings)),
+            observed = []
+            scan_mdns(lambda devices: post(self, run, self._update_ui, devices, "".join(warnings),
+                                           observed[0] if observed else iface),
+                      adapter_callback=observed.append, cancel=cancel,
                       timeout=timeout, iface=iface, warning_callback=warnings.append,
-                      error_callback=lambda e: self._root.after(0, self._scan_error, e))
+                      error_callback=lambda e: post(self, run, self._scan_error, e))
         except Exception as exc:
-            self._root.after(0, self._scan_error, str(exc))
+            post(self, run, self._scan_error, str(exc))
 
     def _scan_error(self, message):
         self._progress.stop()
@@ -111,10 +130,7 @@ class MdnsTab:
         self._detail.configure(text=message)
         self.scan_btn.configure(state="normal")
 
-    def _handle_result(self, devices, warning=""):
-        self._root.after(0, self._update_ui, devices, warning)
-
-    def _update_ui(self, devices, warning=""):
+    def _update_ui(self, devices, warning="", adapter=""):
         self._progress.stop()
         if self._session_generation != self._state.session.generation:
             self.status.configure(text="Session cleared during the scan. Scan again.",
@@ -136,7 +152,7 @@ class MdnsTab:
         self.export_btn.configure(state="normal")
         self.copy_btn.configure(state="normal")
         if devices:
-            self._state.session.add_mdns_scan(devices)
+            self._state.session.add_mdns_scan(devices, adapter=adapter)
 
     # ── Filter / view ─────────────────────────────────────────────────────────
 

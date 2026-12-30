@@ -22,7 +22,8 @@ def refresh():
     Scapy reads them once, when it is loaded. A dock, a new address or a move to another
     VLAN would otherwise be missed until PiNT is restarted.
     """
-    from scapy.all import conf
+    from network.capture_backend import scapy
+    conf = scapy.conf
 
     with _refreshing:
         fresh = type(conf.ifaces)()
@@ -38,7 +39,8 @@ def refresh():
 
 def find(iface):
     """Return Scapy's current entry for the chosen adapter, or for the default one on Auto-detect."""
-    from scapy.all import conf
+    from network.capture_backend import scapy
+    conf = scapy.conf
     from scapy.interfaces import resolve_iface
 
     refresh()
@@ -94,6 +96,50 @@ def route_hint(iface):
     return " If it is on another network, press Change and choose Auto-detect." if iface else ""
 
 
+def selected_capture_adapter(iface):
+    """Use only the picker's exact capture key. Never trigger a provider refresh here."""
+    if not isinstance(iface, str) or not iface.strip():
+        raise AdapterError("Press Change and choose one Ethernet adapter before starting.")
+    from network.capture_backend import scapy
+    conf = scapy.conf
+
+    if sys.platform == "win32":
+        from network.capture_backend import service_running
+        if not service_running():
+            raise AdapterError(capture_error_message("Npcap is stopped or unavailable"))
+    adapter = conf.ifaces.get(iface)
+    if adapter is None or adapter.network_name != iface:
+        raise AdapterError("Adapter unavailable. Press Change and select a connected adapter.")
+    return adapter
+
+
+def listen_ethernet(adapter, capture_filter):
+    """Only known Scapy listen sockets, with no promiscuous or monitor mode."""
+    factory = adapter.l2listen()
+    backend = getattr(factory, "__module__", None), getattr(factory, "__name__", None)
+    if backend not in {("scapy.arch.bpf.supersocket", "L2bpfListenSocket"),
+                       ("scapy.arch.libpcap", "L2pcapListenSocket")}:
+        raise AdapterError("A receive-only Ethernet capture is unavailable on this adapter.")
+    # Omit monitor deliberately. On Windows even monitor=False can change the adapter mode.
+    sock = factory(iface=adapter, filter=capture_filter, promisc=False)
+    try:
+        if getattr(sock, "promisc", None) is not False or getattr(sock, "monitor", False):
+            raise AdapterError("Could not confirm non-promiscuous capture.")
+        if hasattr(sock, "bpf_fd"):
+            import fcntl
+            from scapy.arch.bpf.consts import BIOCGDLT
+
+            dlt, = struct.unpack("I", fcntl.ioctl(sock.bpf_fd, BIOCGDLT, bytes(4)))
+        else:
+            dlt = sock.pcap_fd.datalink()
+        if dlt != 1:  # DLT_EN10MB
+            raise AdapterError("Select an adapter that carries Ethernet frames.")
+        return sock
+    except Exception:
+        sock.close()
+        raise
+
+
 def open_ethernet(adapter, capture_filter):
     """Open an adapter from find() to send and receive whole Ethernet frames."""
     sock = adapter.l2socket()(iface=adapter, filter=capture_filter)
@@ -128,9 +174,10 @@ def send(sock, *frames):
 _RECORD = struct.Struct("=IIIIH")  # macOS puts this before each frame it captured.
 
 
-def frames(sock):
+def frames(sock, *, prefix=None):
     """Yield the frames that are waiting, as (data, full length, time captured).
 
+    With a prefix, copy at most that many header bytes for passive decoding.
     Scapy hands over one frame at a time, and slowly enough for a video stream to overflow the
     system's buffer. It also unpacks a full buffer recursively, which can fail.
     """
@@ -144,25 +191,38 @@ def frames(sock):
         at = 0
         while at + _RECORD.size <= len(data):
             seconds, micros, kept, full, header = _RECORD.unpack_from(data, at)
+            if header < _RECORD.size or kept > full or at + header + kept > len(data):
+                if prefix is not None:
+                    raise AdapterError("Capture returned an incomplete record.")
+                return  # Never advance by zero or yield a partial capture record.
             at += header
-            yield data[at:at + kept], full, seconds + micros / 1e6
+            size = kept if prefix is None else min(prefix, kept)
+            yield data[at:at + size], full, seconds + micros / 1e6
             at += kept
             at += -(header + kept) % 4  # Each record is padded to four bytes.
+        if prefix is not None and at < len(data):
+            raise AdapterError("Capture returned an incomplete record.")
     elif hasattr(sock, "pcap_fd"):
         from ctypes import byref, string_at
         from scapy.libs.winpcapy import pcap_next_ex
 
         pcap = sock.pcap_fd
         for _ in range(4096):  # Return now and then, so that the caller can check the time.
-            if pcap_next_ex(pcap.pcap, byref(pcap.header), byref(pcap.pkt_data)) <= 0:
+            status = pcap_next_ex(pcap.pcap, byref(pcap.header), byref(pcap.pkt_data))
+            if status < 0 and prefix is not None:
+                raise AdapterError("The capture handle stopped delivering packets.")
+            if status <= 0:
                 pcap.remaining = False  # Scapy then waits for more instead of asking again.
                 return
             header = pcap.header.contents
-            yield string_at(pcap.pkt_data, header.caplen), header.len, header.ts.tv_sec + header.ts.tv_usec / 1e6
+            if prefix is not None and (header.caplen > header.len or not pcap.pkt_data):
+                raise AdapterError("Capture returned an incomplete record.")
+            size = header.caplen if prefix is None else min(prefix, header.caplen)
+            yield string_at(pcap.pkt_data, size), header.len, header.ts.tv_sec + header.ts.tv_usec / 1e6
     else:
         _, data, when = sock.recv_raw()
         if data:
-            yield data, len(data), when or 0
+            yield data[:prefix], len(data), when or 0
 
 
 def missed(sock):
@@ -191,12 +251,14 @@ def shorten(sock, adapter, capture_filter, size):
         from scapy.arch.common import compile_filter, free_filter
 
         program = compile_filter(capture_filter, adapter)
-        for number in range(program.bf_len):
-            step = program.bf_insns[number]
-            if step.code == 6 and step.k:  # Accept the frame, and keep this much of it.
-                step.k = size
-        fcntl.ioctl(sock.bpf_fd, BIOCSETF, program)
-        free_filter(program)
+        try:
+            for number in range(program.bf_len):
+                step = program.bf_insns[number]
+                if step.code == 6 and step.k:
+                    step.k = size
+            fcntl.ioctl(sock.bpf_fd, BIOCSETF, program)
+        finally:
+            free_filter(program)
     except Exception:
         pass
 

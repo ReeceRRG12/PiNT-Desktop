@@ -94,7 +94,7 @@ _UNREACHABLE = {
 # ── Scanner ───────────────────────────────────────────────────────────────────
 
 def scan_ports(host, ports, timeout=1.0,
-               progress_callback=None, done_callback=None, iface=None):
+               progress_callback=None, done_callback=None, iface=None, cancel=None):
     """
     TCP connect-scan *ports* on *host*, through the adapter *iface* if one was chosen.
 
@@ -116,17 +116,29 @@ def scan_ports(host, ports, timeout=1.0,
     # Resolve once before starting workers. A DNS failure is a scan error,
     # not evidence that every requested port is closed.
     address = socket.gethostbyname(host) if total else host
+    if cancel and cancel.is_set():
+        return []
     use_adapter = adapters.binder(iface, address)
 
     def _check(port):
+        if cancel and cancel.is_set():
+            return None
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             use_adapter(sock)
             sock.settimeout(timeout)
             return sock.connect_ex((address, port))
 
     with ThreadPoolExecutor(max_workers=min(200, len(ports) or 1)) as ex:
-        futures = {ex.submit(_check, p): p for p in ports}
+        futures = {}
+        for port in ports:
+            if cancel and cancel.is_set():
+                break
+            futures[ex.submit(_check, port)] = port
         for future in as_completed(futures):
+            if cancel and cancel.is_set():
+                for pending in futures:
+                    pending.cancel()
+                return []
             completed += 1
             port, result = futures[future], future.result()
             unreachable += result in _UNREACHABLE

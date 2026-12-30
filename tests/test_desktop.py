@@ -326,7 +326,10 @@ class CaptureTests(unittest.TestCase):
         sniff.side_effect = receive
         done = Mock()
         scan(done, iface="en9")
-        done.assert_called_once_with({"protocol": "LLDP", "port": "7"})
+        done.assert_called_once()
+        result = done.call_args.args[0]
+        self.assertEqual((result["protocol"], result["port"], result["capture_iface"]), ("LLDP", "7", "en9"))
+        self.assertTrue(result["observed_at"].endswith("+00:00"))
 
 
 if __name__ == "__main__":

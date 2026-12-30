@@ -66,7 +66,7 @@ class SnmpStabilityTests(unittest.TestCase):
             sock = Mock()
             sock.recvfrom.return_value = (snmp_response(value=bytes([tag, 0])), ("192.0.2.1", 161))
             tab = SnmpTab.__new__(SnmpTab)
-            for name in ("_root", "_status", "_progress", "_query_btn", "_copy_btn", "_tree"):
+            for name in ("_root", "_status", "_progress", "_cancel_btn", "_query_btn", "_copy_btn", "_tree"):
                 setattr(tab, name, Mock())
             tab._root.after.side_effect = lambda delay, callback, *args: callback(*args)
             with self.subTest(tag), patch.object(snmp_query.socket, "socket", return_value=sock), patch.object(
@@ -99,6 +99,7 @@ class SnmpStabilityTests(unittest.TestCase):
 
     def test_walk_ui_preserves_partial_rows_and_reports_error(self):
         tab = SnmpTab.__new__(SnmpTab)
+        tab._cancel_btn = Mock()
         tab._root, tab._progress, tab._tree = Mock(), Mock(), Mock()
         tab._status, tab._query_btn, tab._copy_btn, tab._detail = Mock(), Mock(), Mock(), Mock()
         tab._root.after.side_effect = lambda delay, callback, *args: callback(*args)

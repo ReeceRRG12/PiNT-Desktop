@@ -724,12 +724,23 @@ def _sort_key(value):
                      for part in re.split(r"(\d+)", text) if part))
 
 
-def _sort_tree(tree, column, descending=False):
+def reapply_sort(tree):
+    order = getattr(tree, "_sort_order", None)
+    if isinstance(order, tuple):
+        _sort_rows(tree, *order)
+
+
+def _sort_rows(tree, column, descending):
     rows = sorted(tree.get_children(""),
                   key=lambda item: _sort_key(tree.set(item, column)),
                   reverse=descending)
     for index, item in enumerate(rows):
         tree.move(item, "", index)
+
+
+def _sort_tree(tree, column, descending=False):
+    tree._sort_order = column, descending
+    _sort_rows(tree, column, descending)
     for key in tree["columns"]:
         title = tree.heading(key, "text").removesuffix("  ↑").removesuffix("  ↓")
         tree.heading(key, text=title + ("  ↓" if descending else "  ↑") if key == column else title,

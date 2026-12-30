@@ -237,14 +237,19 @@ class FlowSessionTests(unittest.TestCase):
         self.assertIsNone(wifi["Receiver Mbps"].value)
 
     def test_port_csv_and_pint_live_arp_stay_separate(self):
-        self.session.add_port_scan({"name": "=untrusted", "port": "Gi1"})
+        self.session.add_port_scan(
+            {"name": "=untrusted", "port": "Gi1", "ip": "192.0.2.42"},
+            adapter="en99", observed_at="2026-04-05T06:11:12Z")
         self.session.add_flow([quick_test()], self.session.generation)
         path = self.folder / "ports.csv"
         export_csv(self.session, path)
         with path.open(encoding="utf-8", newline="") as file:
             headings, row = csv.reader(file)
         self.assertEqual(headings, ["Timestamp", "Protocol", "Switch", "Port",
-                                    "Model / Description", "Management IP", "VLAN"])
+                                    "Model / Description", "Advertised IP", "VLAN",
+                                    "Adapter", "Observed UTC"])
+        self.assertEqual(len(row), len(headings))
+        self.assertEqual(row[5:], ["192.0.2.42", "Unknown", "en99", "2026-04-05T06:11:12Z"])
         self.assertEqual(row[2], "'=untrusted")
         self.assertNotIn("test.invalid", row)
         arp = self.folder / "arp.xlsx"

@@ -65,6 +65,30 @@ class SnmpRegressions(unittest.TestCase):
         self.assertIn("backwards", rows[1][2])
         self.assertEqual(sock.sendto.call_count, 2)
 
+    def test_walk_cancellation_row_and_time_budgets(self):
+        from threading import Event
+
+        for mode in ("rows", "time", "cancel"):
+            stopped = Event()
+            rows = []
+            def collect(oid, value, error):
+                rows.append((oid, error))
+                if mode == "cancel":
+                    stopped.set()
+
+            with (patch.object(snmp_query.socket, "socket") as factory,
+                  patch.object(snmp_query, "WALK_ROWS", 1 if mode == "rows" else 8),
+                  patch.object(snmp_query.time, "monotonic", side_effect=[0, 1, 61 if mode == "time" else 2]),
+                  patch.object(snmp_query, "_exchange", return_value=[("1.3.6.1.1", "one")]) as exchange):
+                snmp_query.snmp_walk("192.0.2.1", "public", "1.3.6.1", cancel=stopped, row_callback=collect)
+                exchange.assert_called_once()
+                factory.return_value.close.assert_called_once()
+                self.assertEqual(rows[0], ("1.3.6.1.1", None))
+                if mode == "cancel":
+                    self.assertEqual(len(rows), 1)
+                else:
+                    self.assertIn("incomplete", rows[1][1])
+
     def test_walk_compares_numeric_arcs(self):
         rows, _ = self.walk("1.3.6.1", ["1.3.6.1.9", "1.3.6.1.10"])
         self.assertEqual([row[0] for row in rows], ["1.3.6.1.9", "1.3.6.1.10"])
@@ -83,7 +107,8 @@ def lldp_packet(description):
     def tlv(kind, value):
         return struct.pack("!H", kind << 9 | len(value)) + value
     return (bytes.fromhex("0180c200000e02000000000188cc") +
-            tlv(5, b"switch") + tlv(6, description) + tlv(2, b"\x05eth0") + b"\x00\x00")
+            tlv(1, b"\x07fixture") + tlv(2, b"\x05eth0") + tlv(3, b"\x00\x78") +
+            tlv(5, b"switch") + tlv(6, description) + b"\x00\x00")
 
 
 class LldpRegressions(unittest.TestCase):

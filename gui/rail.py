@@ -9,8 +9,8 @@ from updater import APP_VERSION
 
 _GROUPS = (
     ("DISCOVER", (("port", "Port ID"), ("mdns", "mDNS / Bonjour"), ("arp", "ARP Scanner"))),
-    ("DIAGNOSE", (("ip", "IP & DHCP"), ("monitor", "Monitor"), ("portscan", "Port Scanner"),
-                  ("snmp", "SNMP Query"))),
+    ("DIAGNOSE", (("ip", "IP & DHCP"), ("monitor", "Monitor"), ("listener", "PiNT Listener"),
+                  ("portscan", "Port Scanner"), ("snmp", "SNMP Query"))),
     ("SPEED & AV", (("flow", "PiNT Flow"), ("tap", "PiNT Tap"))),
     ("SESSION", (("export", "Export results"),)),
 )
@@ -67,22 +67,33 @@ class Rail(Drawn):
                               fill=motion.mix(theme.SIDEBAR, theme.DIVIDER, 0.6))
         # Rows move closer together in a short window, so every page stays in reach.
         rows = len(_NAMES) * _ROW + len(_GROUPS) * _HEADING + 14
-        snug = max(0.6, min(1.0, (height / px(1000) * 1000 - _BRAND - _BOTTOM) / rows))
-        self._row, heading = round(px(_ROW) * snug), round(px(_HEADING) * snug)
+        room = height / px(1000) * 1000
+        brand = 50 if room < _BRAND + _BOTTOM + 0.62 * rows else _BRAND
+        snug = max(0.55, min(1.0, (room - brand - _BOTTOM) / rows))
+        # Fit the actual integer coordinates, including each rounded heading.
+        heading = round(px(_HEADING) * snug)
+        available = height - px(brand) - px(_BOTTOM) - px(12)
+        if len(_NAMES) * px(21) + len(_GROUPS) * heading > available:
+            heading = 0
+        self._row = max(1, min(round(px(_ROW) * snug),
+                               (available - len(_GROUPS) * heading) // len(_NAMES)))
 
-        self.create_text(px(24), px(22), anchor="nw", text="PiNT", fill=theme.FG, font=theme.tk_font(28, "bold"))
-        self.create_text(px(25), px(58), anchor="nw", text="NETWORK TOOLS", fill=theme.ACCENT,
-                         font=theme.tk_font(12, "bold"))
+        self.create_text(px(24), px(22 if brand == _BRAND else 8), anchor="nw", text="PiNT",
+                         fill=theme.FG, font=theme.tk_font(28, "bold"))
+        if brand == _BRAND:
+            self.create_text(px(25), px(58), anchor="nw", text="NETWORK TOOLS", fill=theme.ACCENT,
+                             font=theme.tk_font(12, "bold"))
         # These two lie under the words, so they are drawn first.
         shape = width - px(24), self._row - px(2), px(9)
         self._near_shape = Pill(self, px(12), 0, *shape, theme.SIDEBAR)
         self._chosen_shape = Pill(self, px(12), 0, *shape, theme.NAV_ACTIVE)
         self._bar = Pill(self, px(12), 0, px(3), px(16), px(1.5), theme.ACCENT)
 
-        y = px(_BRAND)
+        y = px(brand)
         for title, pages in _GROUPS:
-            self.create_text(px(25), y + heading - px(6), anchor="sw", text=title, fill=theme.FG_HINT,
-                             font=theme.tk_font(12, "bold"))
+            if heading:
+                self.create_text(px(25), y + heading - px(6), anchor="sw", text=title,
+                                 fill=theme.FG_HINT, font=theme.tk_font(12, "bold"))
             y += heading
             for key, name in pages:
                 self._draw_row(key, name, y)

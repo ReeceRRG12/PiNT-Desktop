@@ -17,7 +17,8 @@ def _enumerate_interfaces(refresh=False):
     """
     interfaces = []
     try:
-        from scapy.all import conf
+        from network.capture_backend import scapy
+        conf = scapy.conf
         import psutil
         if refresh:
             adapters.refresh()
@@ -65,6 +66,7 @@ def _enumerate_interfaces(refresh=False):
 
                 interfaces.append({
                     'name':        name,
+                    'identity':    (mac, getattr(iface, 'index', None)),
                     'description': desc,
                     'ip':          ip if has_ip else 'No IPv4 address',
                     'mac':         real_mac(name, mac),
@@ -96,7 +98,8 @@ def get_iface_display(iface_name):
             from network.platform_info import macos_interface_details
             desc = macos_interface_details().get(name, {}).get('description')
         else:
-            from scapy.all import conf
+            from network.capture_backend import scapy
+            conf = scapy.conf
             desc = getattr(conf.ifaces.get(iface_name), 'description', '')
         desc = desc or name
         # Scapy's own address can be old. It is only read again before a scan.
@@ -260,7 +263,7 @@ class InterfacePicker:
 
     def __init__(self, parent, force=False, current=None):
         self.cancelled = False
-        self.result = None
+        self.result = self.identity = None
         self._current = current
         # At launch Scapy has only just been loaded, so its list is current.
         self._interfaces = _enumerate_interfaces(refresh=force)
@@ -273,6 +276,7 @@ class InterfacePicker:
         if not force:
             if len(self._interfaces) == 1:
                 self.result = self._interfaces[0]['name']
+                self.identity = self._interfaces[0].get('identity')
                 return
 
         self._build(parent)
@@ -293,6 +297,7 @@ class InterfacePicker:
 
         def _confirm():
             self.result = self._interfaces[rows.chosen]["name"]
+            self.identity = self._interfaces[rows.chosen].get("identity")
             win.destroy()
 
         def _cancel():

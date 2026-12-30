@@ -67,7 +67,7 @@ class DhcpOptionRegressionTests(unittest.TestCase):
         with patch.object(ip_info, "sniff", side_effect=RuntimeError(raw)), patch(
                 "network.capture.sys.platform", "win32"):
             (_, label, value, _), = ip_info.get_dhcp_options(iface="test-interface")
-        self.assertEqual((label, value), ("Error", "Packet capture is unavailable. Check Npcap installation and "
+        self.assertEqual((label, value), ("Error", "Packet capture is unavailable. Check Npcap installation, service status and "
                                           "your account's capture permissions, then retry."))
 
     def test_all_dns_and_router_addresses_and_routes_are_preserved(self):

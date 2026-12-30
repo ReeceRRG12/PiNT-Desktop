@@ -1,12 +1,12 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-2.0.8-blue)
+![Source version](https://img.shields.io/badge/source-2.0.9-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20FDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
 
-A lightweight desktop network tool for field technicians, with Windows executable and macOS app builds. Reads switch port announcements using LLDP, CDP and FDP, discovers mDNS/Bonjour devices, sweeps the local subnet with ARP, scans hosts for open ports, and queries SNMP-enabled devices. No complex network tools required.
+A lightweight desktop network tool for field technicians, with Windows executable and macOS app builds. Reads switch port announcements using LLDP, CDP and FDP, discovers mDNS/Bonjour devices, listens for ARP or sweeps a subnet, scans hosts for open ports, and queries SNMP-enabled devices. No complex network tools required.
 
 ---
 
@@ -26,6 +26,7 @@ A lightweight desktop network tool for field technicians, with Windows executabl
 - **mDNS address resolution:** prefers advertised SRV-target A/AAAA records, using the packet source as a fallback; proxy responses retain the service device address
 - **Extended IP & DHCP tab:** full adapter detail including DHCP server, lease info and scope options such as TFTP servers (66 and 150), boot file and search domains
 - **Colour-coded DHCP options:** flags standard, notable and unknown scope options at a glance
+- **[PiNT Listener](docs/listener.md)** passively displays ARP requests and replies, probes, announcements and possible duplicate IPv4 addresses on one selected adapter. Stop to preview a redacted CSV.
 - **ARP Scanner** suggests a subnet from the selected adapter and lists IPv4 devices that answer. It shows IP and MAC addresses and any hostnames it can resolve. Export the list as XLSX for PiNT Live.
 - **Port Scanner:** TCP connect-scan any host with presets (Top 20, Top 100, Web) or a custom port range; shows open ports with service name hints and a live progress bar
 - **SNMP Query:** GET or WALK any SNMP v1/v2c device using a community string; includes common OID presets for system info, interfaces, ARP table, routing table and LLDP remote table; no external dependencies
@@ -91,7 +92,7 @@ The SHA-256 check detects corruption. Publisher signing remains a separate step.
 - Windows 10/11, or macOS with a build matching Apple Silicon / Intel.
 - Wired Ethernet connected to a managed switch for LLDP, CDP or FDP port identification.
 - For a [PiNT Flow Quick Test](docs/flow/README.md), use an authorised server that accepts two connections. On macOS, select Wi-Fi to test it even with Ethernet attached. Flow works without packet capture.
-- Packet capture access for Port ID, ARP, mDNS capture, PiNT Tap and DHCP scope probing.
+- Packet capture access for Port ID, ARP Scanner, PiNT Listener, mDNS capture, PiNT Tap and DHCP scope probing.
 - For SSH and Telnet, see [Opening a terminal from Port ID](#opening-a-terminal-from-port-id).
 
 On **Windows**, install [Npcap](https://npcap.com/#download) with permissions
@@ -130,6 +131,12 @@ when to connect. Desktop sends no credentials.
 - The system option opens macOS Terminal or, on Windows, PuTTY if available,
   then Windows OpenSSH or Telnet. System Telnet needs a client installed.
   Intel Macs and Macs running an earlier macOS always use the system option.
+
+## What's new in 2.0.9
+
+- PiNT Listener shows timestamped ARP, counts and mean rates by operation and sender, and evidence of possible duplicate addresses.
+- Port ID validates tagged CDP and LLDP and exports the observed adapter and time. Changing adapter clears previous scan actions. ARP Scanner and SNMP Query now support cancellation and limit long jobs.
+- See the [2.0.9 release notes](docs/release-notes-2.0.9.md).
 
 ## What's new in 2.0.8
 
@@ -303,6 +310,11 @@ The sample never starts a system client, scan or browser.
 
 ### Test and build
 
+For synthetic Desktop regressions run `python -I -B scripts/check_desktop_offline.py`.
+This installs the offline guard before test imports and excludes platform
+integration checks. Use this command and the memory-only Flow command for
+offline review. General test discovery has a wider scope.
+
 For the [memory-only Flow checks](docs/flow/README.md#offline-checks), use `python -I -B scripts/check_flow_memory.py` in the provisioned environment. This command does not launch Desktop. The wider suite below can run loopback tests.
 
 ```sh
@@ -423,6 +435,8 @@ PiNT-Desktop/
 │   ├── tap_incidents.py      # Marked events and observation windows
 │   ├── tap_snapshots.py      # Local comparison and redacted reports
 │   ├── adapters.py           # Current adapters, and sockets on the chosen one
+│   ├── arp_listener.py       # Explicit passive ARP capture on one adapter
+│   ├── arp_events.py         # ARP decoding, bounded observations and redaction
 │   ├── arp_scanner.py        # ARP subnet sweep
 │   ├── port_scanner.py       # TCP connect port scanner
 │   ├── snmp_query.py         # SNMP v1/v2c GET & WALK (raw UDP, no dependencies)
@@ -449,6 +463,7 @@ PiNT-Desktop/
     ├── flow_tab.py           # PiNT Flow client, temporary server and results
     ├── tap_tab.py            # PiNT Tap results, stream controls, priority and incidents
     ├── tap_compare.py        # Local Tap observations and comparison controls
+    ├── listener_tab.py       # Passive ARP views and redacted CSV preview
     ├── arp_tab.py            # ARP Scanner tab
     ├── portscan_tab.py       # Port Scanner tab
     ├── snmp_tab.py           # SNMP Query tab
@@ -480,6 +495,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v2.0.9](docs/release-notes-2.0.9.md)** | PiNT Listener for passive ARP diagnostics and safer discovery results |
 | **[v2.0.8](docs/release-notes-2.0.8.md)** | Foundry Discovery Protocol in Port ID |
 | **[v2.0.7](docs/release-notes-2.0.7.md)** | Open SSH and Telnet in PiNT Terminal or remember a system client |
 | **[v2.0.6](docs/release-notes-2.0.6.md)** | More reliable device discovery, Excel exports, Tap comparisons and Flow reports |
@@ -552,7 +568,7 @@ PiNT-Desktop/
 - [x] **v2.0.6** fixes discovery, exports, Tap evidence and Flow source selection and reporting
 - [x] **v2.0.7** opens PiNT Terminal from Port ID and remembers the system client option
 - [x] **v2.0.8** adds FDP to Port ID. Physical switches and live capture in the packaged apps remain untested.
-- [ ] **[v2.0.9 PiNT Listener](docs/listener.md)** introduces passive ARP listening and possible duplicate address warnings, subject to approval.
+- [x] **[v2.0.9 PiNT Listener](docs/listener.md)** adds passive ARP listening and possible duplicate address warnings.
 - [ ] **[v2.1.0 PiNT Listener](docs/listener.md)** adds traffic graphs and suspected storm alerts for sustained spikes, subject to approval.
 - [ ] **[Further neighbour evidence](docs/port-id.md#future-coverage)** for review only. Assess LLDP-MED, then EDP and SONMP/TDP.
 - [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation

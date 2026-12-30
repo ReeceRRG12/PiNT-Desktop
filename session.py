@@ -75,12 +75,13 @@ class SessionManager:
         self.ip_snapshots.append(entry)
         self._notify()
 
-    def add_mdns_scan(self, devices: list):
+    def add_mdns_scan(self, devices: list, *, adapter=""):
         """Log an mDNS scan result (entire device list as one session entry)."""
         if not devices:
             return
         entry = {
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "adapter": adapter,
             "devices":   list(devices),   # snapshot copy
         }
         self.mdns_scans.append(entry)

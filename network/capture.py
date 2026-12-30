@@ -19,6 +19,6 @@ def capture_error_message(error):
         return ("Packet capture access is required. Set up macOS capture permissions "
                 "as described in the README, then retry.")
     if sys.platform == "win32" and (permission_error or "pcap" in lower):
-        return ("Packet capture is unavailable. Check Npcap installation and "
+        return ("Packet capture is unavailable. Check Npcap installation, service status and "
                 "your account's capture permissions, then retry.")
     return f"Capture failed: {detail}. Check the selected adapter and its capture access."

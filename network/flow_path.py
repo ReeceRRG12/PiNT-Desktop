@@ -192,7 +192,8 @@ def _native_name(selected, adapters, link_family, *, exact=False):
         # Native review must never infer a new adapter from cached capture data.
         return ''
     try:
-        from scapy.all import conf
+        from network.capture_backend import scapy
+        conf = scapy.conf
         iface = conf.ifaces.get(selected)
     except Exception:
         return ''
@@ -358,7 +359,7 @@ class Attachment:
             self._start = self._poll = time.monotonic()
             self._data = dict(switch=data.get('name', ''), switch_port=data['port'],
                               vlan=data.get('vlan'), switch_protocol=data['protocol'],
-                              port_observed_utc=snap.utc, port_adapter=snap.name)
+                              port_observed_utc=data.get('observed_at') or snap.utc, port_adapter=snap.name)
 
     def check(self, snap):
         with self._lock:

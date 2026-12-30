@@ -359,6 +359,27 @@ class ArpSweepTests(unittest.TestCase):
                 arp_scanner, "sleep", side_effect=lambda seconds: setattr(lan, "now", lan.now + seconds)):
             return [(row["ip"], row["mac"]) for row in arp_scanner.scan_arp(network, "en7", **callbacks)]
 
+    def test_sweep_cancellation_closes_handle_and_suppresses_completion(self):
+        lan = PretendLan()
+        cancelled = SimpleNamespace(is_set=lambda: bool(lan.sent))
+        done = Mock()
+        self.assertEqual(self.sweep(lan, cancel=cancelled, callback=done), [])
+        self.assertEqual(len(lan.sent), 1)
+        self.assertTrue(lan.closed)
+        done.assert_not_called()
+
+    def test_sweep_budget_fails_before_open_or_reports_partial_rows(self):
+        for kwargs in (dict(network="198.50.0.0/15"), dict(timeout=61)):
+            with self.assertRaises(AdapterError):
+                self.sweep(PretendLan(), **kwargs)
+            self.opened.assert_not_called()
+        warning = Mock()
+        with patch.object(arp_scanner, "_MAX_SECONDS", 0.1):
+            lan = PretendLan("198.51.100.1")
+            self.assertEqual(len(self.sweep(lan, warning_callback=warning)), 1)
+            warning.assert_called_once()
+            self.assertTrue(lan.closed)
+
     def test_requests_carry_the_chosen_adapters_own_details(self):
         lan = PretendLan("198.51.100.20")
         self.assertEqual(self.sweep(lan), [("198.51.100.20", "00:00:5E:00:54:01")])
@@ -510,7 +531,7 @@ class ArpSweepTests(unittest.TestCase):
 class ArpPageTests(unittest.TestCase):
     def setUp(self):
         self.tab = ArpTab.__new__(ArpTab)
-        for name in ("_root", "_status", "_scan_btn", "_copy_btn", "_export_btn", "_detail", "_tree", "_progress"):
+        for name in ("_root", "_status", "_scan_btn", "_cancel_btn", "_copy_btn", "_export_btn", "_detail", "_tree", "_progress"):
             setattr(self.tab, name, Mock())
         self.tab._tree.get_children.return_value = []
         self.box = "192.0.2.0/24"
@@ -527,7 +548,7 @@ class ArpPageTests(unittest.TestCase):
         self.assertEqual(self.box, "198.51.100.0/24")
         self.detect.return_value = "203.0.113.0/24"
         self.tab._start_scan()
-        self.assertEqual(self.thread.call_args.kwargs["args"], ("203.0.113.0/24", 3, "en7"))
+        self.assertEqual(self.thread.call_args.kwargs["args"], ("203.0.113.0/24", 3, "en7", self.tab._run))
         self.box = "10.0.0.0/30"
         self.tab._start_scan()
         self.assertEqual(self.thread.call_args.kwargs["args"][0], "10.0.0.0/30")

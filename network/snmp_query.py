@@ -291,7 +291,7 @@ def _validate_transport(port, timeout):
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("Timeout must be a finite positive number")
 
-def snmp_get(host, community, oid, port=161, version=1, timeout=3, iface=None):
+def snmp_get(host, community, oid, port=161, version=1, timeout=3, iface=None, cancel=None):
     """
     SNMP GET a single OID.  Returns (value_str, error_str).
     version is 0 for SNMPv1 or 1 for SNMPv2c. iface is the chosen adapter, if any.
@@ -302,6 +302,8 @@ def snmp_get(host, community, oid, port=161, version=1, timeout=3, iface=None):
         _validate_transport(port, timeout)
         packet = _build_packet(0xA0, req_id, community, oid, version)
         peer = (socket.gethostbyname(host), port)
+        if cancel and cancel.is_set():
+            return None, "Cancelled"
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         adapters.binder(iface, peer[0])(sock)
         results = _exchange(sock, packet, peer, req_id, community, version, timeout)
@@ -319,8 +321,12 @@ def snmp_get(host, community, oid, port=161, version=1, timeout=3, iface=None):
             sock.close()
 
 
+WALK_ROWS = 1024
+WALK_SECONDS = 60
+
+
 def snmp_walk(host, community, base_oid, port=161, version=1,
-              timeout=3, row_callback=None, iface=None):
+              timeout=3, row_callback=None, iface=None, cancel=None):
     """
     SNMP WALK from base_oid using repeated GetNext requests. iface is the chosen adapter, if any.
 
@@ -333,14 +339,23 @@ def snmp_walk(host, community, base_oid, port=161, version=1,
         base_parts = _oid_parts(base_oid)
         current_parts = base_parts
         current = '.'.join(map(str, base_parts))
+        deadline = time.monotonic() + WALK_SECONDS
         peer = (socket.gethostbyname(host), port)
+        rows = 0
         while True:
+            if cancel and cancel.is_set():
+                return
+            remaining = deadline - time.monotonic()
+            if rows >= WALK_ROWS or remaining <= 0:
+                raise ValueError(f"WALK incomplete. Limit of {WALK_ROWS} rows or {WALK_SECONDS} seconds reached.")
             req_id = (req_id + 1) & 0x7FFFFFFF
             packet = _build_packet(0xA1, req_id, community, current, version)
             if sock is None:
                 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 adapters.binder(iface, peer[0])(sock)
-            results = _exchange(sock, packet, peer, req_id, community, version, timeout)
+            if cancel and cancel.is_set():
+                return
+            results = _exchange(sock, packet, peer, req_id, community, version, min(timeout, remaining))
             if not results:
                 raise ValueError("Empty SNMP WALK response")
             oid_str, val_str = results[0]
@@ -353,6 +368,7 @@ def snmp_walk(host, community, base_oid, port=161, version=1,
                 raise ValueError("SNMP WALK returned a repeated or backwards OID")
             if row_callback:
                 row_callback(oid_str, val_str, None)
+            rows += 1
             current = oid_str
             current_parts = oid_parts
     except socket.timeout:

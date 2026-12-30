@@ -1,3 +1,4 @@
+from network import capture_backend  # Install the read-only policy before Scapy loads.
 from scapy.all import sniff, DNS, IP, IPv6, get_if_addr
 import re
 import socket
@@ -69,7 +70,7 @@ def _dns_name(value):
     return strip_local(str(value)).casefold()
 
 
-def send_mdns_queries(queries, iface):
+def send_mdns_queries(queries, iface, cancel=None):
     address = get_if_addr(iface)
     if not address or address == "0.0.0.0":
         # Passive IPv6 discovery is still possible, so report this once the scan has finished.
@@ -84,6 +85,8 @@ def send_mdns_queries(queries, iface):
         question = qname + b"\x00\x0c\x00\x01"
         packet = header + question
         for _ in range(2):
+            if cancel and cancel.is_set():
+                return
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
                 sock.settimeout(1)
                 sock.bind((address, 0))
@@ -92,7 +95,8 @@ def send_mdns_queries(queries, iface):
                 sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
                 sock.sendto(packet, (MDNS_ADDR, MDNS_PORT))
 
-def scan_mdns(callback, timeout=30, iface=None, error_callback=None, warning_callback=None):
+def scan_mdns(callback, timeout=30, iface=None, error_callback=None, warning_callback=None,
+              adapter_callback=None, cancel=None):
     """
     Browse for *timeout* seconds, then call callback(devices).
 
@@ -119,10 +123,10 @@ def scan_mdns(callback, timeout=30, iface=None, error_callback=None, warning_cal
 
     def delayed_queries():
         for delay in (2, 10, 10):
-            if stopped.wait(delay):
+            if stopped.wait(delay) or (cancel and cancel.is_set()):
                 return
             try:
-                send_mdns_queries(queries, iface=iface)
+                send_mdns_queries(queries, iface=iface, cancel=cancel)
             except Exception as exc:
                 query_errors.append(exc)
                 return
@@ -202,8 +206,13 @@ def scan_mdns(callback, timeout=30, iface=None, error_callback=None, warning_cal
 
     try:
         iface = adapters.find(iface)
+        if cancel and cancel.is_set():
+            return
+        if adapter_callback:
+            adapter_callback(getattr(iface, "name", None) or getattr(iface, "network_name", iface))
         query_thread.start()
-        sniff(iface=iface, filter="udp port 5353", prn=handle_packet, timeout=timeout, store=False)
+        sniff(iface=iface, filter="udp port 5353", prn=handle_packet, timeout=timeout, store=False,
+              stop_filter=lambda pkt: bool(cancel and cancel.is_set()))
     except Exception as exc:
         if error_callback is None:
             raise

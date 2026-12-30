@@ -103,6 +103,60 @@ class PortScanCallbackTests(unittest.TestCase):
         self.assertIn("failed", tab._status.configure.call_args.kwargs["text"])
 
 
+class QueuedScanTests(unittest.TestCase):
+    def test_callbacks_queued_before_picker_or_clear_cannot_apply(self):
+        from gui.scan_run import Run
+        from gui.ip_tab import IpTab
+        from gui.snmp_tab import SnmpTab
+        from gui.arp_tab import ArpTab
+
+        def arp(*args, **kw):
+            kw["callback"]([{}])
+            kw["error_callback"]("late")
+
+        def mdns(done, **kw):
+            done([{}])
+            kw["error_callback"]("late")
+
+        def tcp(*args, **kw):
+            kw["progress_callback"](1, 2)
+            kw["done_callback"]([{}])
+
+        def port(done, **kw):
+            done(None)
+            kw["error_callback"]("late")
+
+        cases = (
+            (ArpTab._run_scan, ("192.0.2.0/30", 1, "a"), "arp_scanner.scan_arp", arp),
+            (MdnsTab._run_scan, (1, "a"), "mdns_scanner.scan_mdns", mdns),
+            (PortTab._run_scan, (1, "a"), "scanner.scan", port),
+            (IpTab._run_scan, ("a",), "ip_info.get_ip_config", lambda *_: {}),
+            (PortScanTab._run_scan, ("host", [80], 1, "a"), "port_scanner.scan_ports", tcp),
+            (SnmpTab._run_query, ("host", "public", "1.3.6", 161, 1, "GET", "a"),
+             "snmp_query.snmp_get", lambda *a, **kw: ("value", None)),
+        )
+        for worker, args, target, fake in cases:
+            for change in ("adapter", "session", "superseded"):
+                with self.subTest(target=target, change=change), patch("network." + target, side_effect=fake):
+                    tab = Mock()
+                    tab._state = SimpleNamespace(adapter_generation=1, session=SessionManager())
+                    tab._handle_result = lambda *a: PortTab._handle_result(tab, *a)
+                    run = Run(tab)
+                    worker(tab, *args, run)
+                    self.assertTrue(tab._root.after.called)
+                    if change == "adapter":
+                        tab._state.adapter_generation += 2  # Away and back.
+                    elif change == "session":
+                        tab._state.session.clear()
+                    else:
+                        Run(tab)
+                        self.assertTrue(run.cancel.is_set())
+                    for scheduled in tab._root.after.call_args_list:
+                        scheduled.args[1](*scheduled.args[2:])
+                    for method in (tab._update_ui, tab._scan_error, tab._finish_error, tab._set_progress):
+                        method.assert_not_called()
+
+
 class AppCallbackTests(unittest.TestCase):
     @patch("pint.get_iface_display", return_value="Auto-detect")
     @patch("pint.InterfacePicker", return_value=SimpleNamespace(result=None))
@@ -111,12 +165,14 @@ class AppCallbackTests(unittest.TestCase):
         app.root = Mock()
         app._state = SimpleNamespace(selected_iface="en9")
         app._adapter = Mock()
+        app._listener_tab = Mock()
         app._monitor_tab, app._arp_tab, app._tap_tab = Mock(), Mock(), Mock()
         app._change_interface()
         self.assertIsNone(app._state.selected_iface)
         app._adapter.show.assert_called_once_with("Auto-detect")
         app._monitor_tab._stop.assert_called_once()
         app._arp_tab.on_interface_changed.assert_called_once()
+        app._listener_tab.on_interface_changed.assert_called_once()
 
     def test_session_summary_distinguishes_unknown_dhcp_from_static(self):
         session = SessionManager()

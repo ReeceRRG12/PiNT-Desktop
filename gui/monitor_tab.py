@@ -30,7 +30,8 @@ def _find_psutil_iface(selected_scapy_iface):
             return selected_scapy_iface
         iface_obj = None
         try:
-            from scapy.all import conf
+            from network.capture_backend import scapy
+            conf = scapy.conf
             iface_obj = conf.ifaces.get(selected_scapy_iface)
         except Exception:
             pass

@@ -69,8 +69,14 @@ def _check_context(data):
             number(value, MAX_SECONDS)
         else:
             _text(value)
-    if data.get("switch_port") or data.get("switch"):
-        _require(data.get("verified") and data.get("adapter")
+    fields = ("switch", "switch_port", "vlan", "switch_protocol", "port_adapter", "port_observed_utc")
+    if any(data.get(key) not in (None, "") for key in fields):
+        port = str(data.get("switch_port") or "").strip()
+        switch = (data.get("switch") or "").strip()
+        _require(port and port.casefold() != "unknown")
+        if data.get("switch_protocol") in ("FDP", "CDP"):
+            _require(switch and switch.casefold() != "unknown")
+        _require(data.get("verified") and (data.get("adapter") or "").strip()
                  and data["adapter"] == data.get("port_adapter")
                  and data.get("switch_protocol") in ("LLDP", "CDP", "FDP")
                  and data.get("port_observed_utc"))

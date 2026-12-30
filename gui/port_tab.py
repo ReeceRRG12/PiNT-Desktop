@@ -5,6 +5,7 @@ import tkinter as tk
 import webbrowser
 
 import customtkinter as ctk
+from gui.scan_run import Run, post
 from gui import theme, widgets
 from gui.desktop import Launch, launch_terminal, management_address, system_client
 from gui.link_map import LinkMap
@@ -101,8 +102,23 @@ class PortTab:
         val.pack(anchor="w", fill="x", padx=18, pady=(0, 14))
         card.bind("<Configure>", lambda e: val.configure(
             wraplength=max(100, e.width / val._get_widget_scaling() - 36)), add="+")
-        widgets.copies(card, self._root, lambda: val.cget("text").strip("—"))
+        widgets.copies(card, self._root, lambda: self._card_value(val))
         return val
+
+    def _card_value(self, label):
+        return label.cget("text").strip("—") if self._current() else ""
+
+    def reset_scan(self):
+        self._device = {}
+        self._state.attachment.clear()
+        self._map.idle()
+        self._reset_cards()
+        self.copy_btn.configure(state="disabled")
+        self._fallback.pack_forget()
+        self._ql_frame.pack_forget()
+        self._help.configure(text="Identify the port for a fresh observation.", text_color=theme.FG_DIM)
+        self.status.configure(text="Ready to identify your connection", text_color=theme.FG_DIM)
+        self.scan_btn.configure(state="normal")
 
     def _fit_cards(self, _event):
         """Ask for the height the cards need. They scroll when there is less."""
@@ -142,16 +158,21 @@ class PortTab:
         self._reset_cards()
         self._ql_frame.pack_forget()
         self._map.listen(timeout)
+        run = Run(self)
         threading.Thread(target=self._run_scan,
-                         args=(timeout, self._state.selected_iface), daemon=True).start()
+                         args=(timeout, self._state.selected_iface, run), daemon=True).start()
 
-    def _run_scan(self, timeout, iface):
+    def _run_scan(self, timeout, iface, run=None):
+        cancel = run.cancel if run else None
+        if cancel and cancel.is_set():
+            return
         try:
             from network.scanner import scan
-            scan(self._handle_result, timeout=timeout, iface=iface,
-                 error_callback=lambda e: self._root.after(0, self._scan_error, e))
+            scan(lambda device: self._handle_result(device, run), timeout=timeout, iface=iface,
+                 cancel=cancel,
+                 error_callback=lambda e: post(self, run, self._scan_error, e))
         except Exception as exc:
-            self._root.after(0, self._scan_error, str(exc))
+            post(self, run, self._scan_error, str(exc))
 
     def _scan_error(self, message):
         self._map.silent("Could not listen")
@@ -159,9 +180,11 @@ class PortTab:
         self._help.configure(text=message, text_color=theme.ERROR)
         self.scan_btn.configure(state="normal")
 
-    def _handle_result(self, device):
-        observation = snapshot(self._scan_iface)
-        self._root.after(0, self._update_ui, device, observation)
+    def _handle_result(self, device, run=None):
+        if run and run.cancel.is_set():
+            return
+        observation = snapshot(device.get("capture_iface") if device else None)
+        post(self, run, self._update_ui, device, observation)
 
     def _update_ui(self, device, observation):
         if (self._scan_generation != self._state.adapter_generation or
@@ -202,8 +225,9 @@ class PortTab:
             self._help.configure(text=hint, text_color=theme.FG_DIM)
             self.status.configure(text=f"Announcement received over {protocol}", text_color=theme.SUCCESS)
             self._state.attachment.record(observation, device)
-            self._state.session.add_port_scan(device, adapter=observation.name,
-                                              observed_at=observation.utc)
+            self._state.session.add_port_scan(
+                device, adapter=observation.name or device.get("capture_iface", ""),
+                observed_at=device.get("observed_at") or observation.utc)
 
             if self._mgmt_ip():
                 self._ql_frame.pack(side="left")
@@ -234,10 +258,11 @@ class PortTab:
                              text_color=theme.FG_DIM)
 
     def _current(self):
-        if self._device.get("protocol") == "FDP":
+        if self._device and hasattr(self, "_scan_generation"):
             if (self._scan_generation != self._state.adapter_generation or
-                    self._session_generation != self._state.session.generation or
-                    not remaining_hold(self._device, time.time())):
+                    self._session_generation != self._state.session.generation):
+                self.reset_scan()
+            elif self._device.get("protocol") == "FDP" and not remaining_hold(self._device, time.time()):
                 self._expire_fdp(self._device)
         return bool(self._device)
 
@@ -289,7 +314,9 @@ class PortTab:
                        if result == Launch.DOWNLOAD else
                        "PiNT Terminal isn’t installed. Couldn’t open the download page.")
             colour = theme.WARNING
-            self._fallback.configure(command=lambda: self._launch(protocol, choose_system=True))
+            target = self._device
+            self._fallback.configure(command=lambda: self._launch(protocol, choose_system=True)
+                                     if self._device is target else None)
             self._fallback.pack(side="right", before=self._help, padx=(12, 0))
         elif result == Launch.COPY_ADDRESS:
             try:

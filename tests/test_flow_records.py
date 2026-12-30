@@ -209,6 +209,29 @@ class ExchangeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             exchange.load(self.path)
 
+    def test_import_and_save_require_complete_port_evidence(self):
+        context = self.run.legs[0].context
+        exchange.save_json(self.path, [self.run])
+        doc = json.loads(self.path.read_text())
+        for key in ("vlan", "port_adapter", "switch_protocol", "port_observed_utc", "switch"):
+            orphan = dict(adapter="wired", verified=False)
+            orphan[key] = context[key]
+            doc["runs"][0]["legs"][0]["context"] = orphan
+            self.path.write_text(json.dumps(doc))
+            with self.assertRaises(ValueError):
+                exchange.load(self.path)
+            self.run.legs[0].context = orphan
+            with self.assertRaises(ValueError):
+                exchange.save_json(self.path, [self.run])
+        for changes in (dict(port_adapter="other"), dict(switch_port=" "), dict(port_observed_utc=""),
+                        dict(switch="", switch_protocol="FDP")):
+            self.run.legs[0].context = dict(context, **changes)
+            with self.assertRaises(ValueError):
+                exchange.save_json(self.path, [self.run])
+        self.run.legs[0].context = dict(context, switch="")
+        exchange.save_json(self.path, [self.run])
+        self.assertEqual(exchange.load(self.path)[0].legs[0].context["switch_protocol"], "LLDP")
+
     def test_fdp_path_evidence_survives_roundtrip_and_respects_redaction(self):
         self.run.legs[0].context["switch_protocol"] = "FDP"
         exchange.save_json(self.path, [self.run])

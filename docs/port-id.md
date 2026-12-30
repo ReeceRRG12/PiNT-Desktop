@@ -12,6 +12,21 @@ identifiers. mDNS and SSDP advertise services. Neither class of observation
 identifies a physical switch port. Keep a topology inferred from multiple
 observations separate from the original, timestamped evidence.
 
+## Desktop 2.0.9
+
+Port ID requests non-promiscuous capture. A driver may filter announcements.
+The picker does not start a stopped capture service. Check Npcap separately
+if Windows cannot list capture adapters.
+
+CDP must contain a device and port within the declared length. LLDP must
+contain a chassis ID, port ID, positive lifetime and an end marker. Optional
+fields can be absent. All three decoders handle up to two VLAN tags.
+These checks do not authenticate senders or validate checksums.
+
+Changing adapter or clearing the session resets cards and actions. Session
+exports append the resolved adapter and observed UTC, separate from the
+local time the result was saved. The advertised IP still needs checking.
+
 ## FDP in the 2.0.8 source
 
 1. **Identify port** ends at the first usable LLDP, CDP or FDP result.

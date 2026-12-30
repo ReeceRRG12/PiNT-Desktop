@@ -66,6 +66,8 @@ class ExportTab:
 
         for entry in session.port_scans:
             summary = f"{entry['switch']}, port {entry['port']} ({entry['protocol']})"
+            if entry.get("adapter") not in (None, "", "Unknown"):
+                summary += " · " + entry["adapter"]
             self._tree.insert("", "end",
                                values=(entry["timestamp"], "Port ID", summary))
 
@@ -74,12 +76,16 @@ class ExportTab:
                        if entry["dhcp_enabled"] is True else
                        f"{entry['ip']} (static)" if entry["dhcp_enabled"] is False else
                        f"{entry['ip']} (DHCP status unavailable)")
+            if entry.get("adapter") not in (None, "", "Unknown"):
+                summary += " · " + entry["adapter"]
             self._tree.insert("", "end",
                                values=(entry["timestamp"], "IP & DHCP", summary))
 
         for entry in session.mdns_scans:
             count   = len(entry["devices"])
             summary = f"{count} device{'s' if count != 1 else ''} discovered"
+            if entry.get("adapter") not in (None, "", "Unknown"):
+                summary += " · " + entry["adapter"]
             self._tree.insert("", "end",
                                values=(entry["timestamp"], "mDNS", summary))
 

@@ -376,7 +376,7 @@ class IpTabTests(unittest.TestCase):
                 "network.ip_info.get_dhcp_options", return_value=[]) as dhcp:
             tab._run_scan("captured-adapter")
         config.assert_called_once_with("captured-adapter")
-        dhcp.assert_called_once_with(timeout=10, iface="captured-adapter")
+        dhcp.assert_called_once_with(timeout=10, cancel=None, iface="captured-adapter")
 
     def test_auto_selection_uses_same_resolved_adapter_for_dhcp(self):
         from gui.ip_tab import IpTab
@@ -386,7 +386,7 @@ class IpTabTests(unittest.TestCase):
                 "dhcp_enabled": True, "interface": "en7"}), patch(
                 "network.ip_info.get_dhcp_options", return_value=[]) as dhcp:
             tab._run_scan(None)
-        dhcp.assert_called_once_with(timeout=10, iface="en7")
+        dhcp.assert_called_once_with(timeout=10, cancel=None, iface="en7")
 
     def test_lease_times_read_like_a_date(self):
         from gui.ip_tab import _when

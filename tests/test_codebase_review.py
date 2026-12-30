@@ -33,6 +33,10 @@ def setUpModule():
 
 
 def lldp(*tlvs):
+    if tlvs[0][0] != 1:
+        tlvs = ((1, bytes([4]) + MAC),) + tlvs
+    if not any(kind == 3 for kind, value in tlvs):
+        tlvs = tlvs[:2] + ((3, bytes([0, 120])),) + tlvs[2:]
     body = b"".join(struct.pack("!H", kind << 9 | len(value)) + value for kind, value in tlvs)
     return bytes.fromhex("0180c200000e02000000000188cc") + body + b"\x00\x00"
 

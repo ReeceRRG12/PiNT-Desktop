@@ -6,6 +6,7 @@ from datetime import datetime
 from tkinter import filedialog
 
 import customtkinter as ctk
+from gui.scan_run import Run, post
 from gui import theme, widgets
 from network import arp_scanner
 
@@ -39,6 +40,8 @@ class ArpTab:
 
         self._scan_btn = widgets.primary_button(top, "Scan", self._start_scan)
         self._scan_btn.pack(side="right")
+        self._cancel_btn = widgets.secondary_button(top, "Cancel", self._cancel, state="disabled")
+        self._cancel_btn.pack(side="right", padx=(0, 8))
 
         self._status = widgets.toolbar_status(top, "Press Scan to discover devices on the subnet")
 
@@ -88,6 +91,24 @@ class ArpTab:
 
     on_show = on_interface_changed
 
+    def reset_scan(self):
+        self._results = []
+        for row in self._tree.get_children():
+            self._tree.delete(row)
+        self._detail.configure(text="")
+        self._progress.stop()
+        self._scan_btn.configure(state="normal")
+        self._copy_btn.configure(state="disabled")
+        self._status.configure(text="Ready for a new scan", text_color=theme.FG_DIM)
+        self._export_btn.configure(state="disabled")
+        self._cancel_btn.configure(state="disabled")
+
+    def _cancel(self):
+        from gui.scan_run import invalidate
+        invalidate(self)
+        self.reset_scan()
+        self._status.configure(text="Cancelled. Pending results discarded.", text_color=theme.FG_DIM)
+
     def _start_scan(self):
         # The cable may have moved to another VLAN while this page was open.
         self.on_interface_changed()
@@ -124,25 +145,31 @@ class ArpTab:
         self._progress.start(10)
 
         iface = self._state.selected_iface
+        self._cancel_btn.configure(state="normal")
+        run = Run(self)
         threading.Thread(
             target=self._run_scan,
-            args=(network, timeout, iface),
+            args=(network, timeout, iface, run),
             daemon=True).start()
 
-    def _run_scan(self, network, timeout, iface):
+    def _run_scan(self, network, timeout, iface, run=None):
+        cancel = run.cancel if run else None
+        if cancel and cancel.is_set():
+            return
         warnings = []
         try:
             arp_scanner.scan_arp(
-                network, iface=iface, timeout=timeout, warning_callback=warnings.append,
-                callback=lambda r: self._root.after(0, self._update_ui, r, "".join(warnings)),
-                error_callback=lambda e: self._root.after(0, self._scan_error, e))
+                network, iface=iface, timeout=timeout, warning_callback=warnings.append, cancel=cancel,
+                callback=lambda r: post(self, run, self._update_ui, r, "".join(warnings)),
+                error_callback=lambda e: post(self, run, self._scan_error, e))
         except Exception as exc:
-            self._root.after(0, self._scan_error, str(exc))
+            post(self, run, self._scan_error, str(exc))
 
     def _scan_error(self, message):
         self._progress.stop()
         self._status.configure(text="Scan failed. See the details below.", text_color=theme.ERROR)
         self._detail.configure(text=message)
+        self._cancel_btn.configure(state="disabled")
         self._scan_btn.configure(state="normal")
 
     def _update_ui(self, results, warning=""):
@@ -161,6 +188,7 @@ class ArpTab:
                 text=f"Found {count} device{'s' if count != 1 else ''}. Search incomplete.",
                 text_color=theme.WARNING)
             self._detail.configure(text=warning)
+        self._cancel_btn.configure(state="disabled")
         self._scan_btn.configure(state="normal")
         if results:
             self._copy_btn.configure(state="normal")

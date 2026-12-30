@@ -66,6 +66,7 @@ class Worker:
     """One run on its own thread and adapter. It ends by itself, or when it is stopped."""
 
     filter = ""
+    thread_name = "PiNT Tap"
 
     def __init__(self, iface):
         self._iface, self._adapter, self._thread = iface, None, None
@@ -75,7 +76,7 @@ class Worker:
         self.message = ""  # Why it ended, unless the user stopped it.
 
     def start(self):
-        self._thread = Thread(target=self._run, name="PiNT Tap", daemon=True)
+        self._thread = Thread(target=self._run, name=self.thread_name, daemon=True)
         self._thread.start()
 
     def stop(self):

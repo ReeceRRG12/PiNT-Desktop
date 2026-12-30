@@ -3,6 +3,7 @@ import threading
 import math
 
 import customtkinter as ctk
+from gui.scan_run import Run, post
 from gui import theme, widgets
 from network import adapters
 from network.port_scanner import PRESET_LABELS, PRESET_PORTS
@@ -87,6 +88,16 @@ class PortScanTab:
 
     # ── Scan ──────────────────────────────────────────────────────────────────
 
+    def reset_scan(self):
+        self._results = []
+        for row in self._tree.get_children():
+            self._tree.delete(row)
+        self._detail.configure(text="")
+        self._progress["value"] = 0
+        self._scan_btn.configure(state="normal")
+        self._copy_btn.configure(state="disabled")
+        self._status.configure(text="Ready for a new scan", text_color=theme.FG_DIM)
+
     def _start_scan(self):
         host = self._host_var.get().strip()
         if not host:
@@ -130,23 +141,27 @@ class PortScanTab:
         self._scan_host = host
         self._detail.configure(text="")
 
+        run = Run(self)
         threading.Thread(
             target=self._run_scan,
-            args=(host, ports, timeout, self._state.selected_iface),
+            args=(host, ports, timeout, self._state.selected_iface, run),
             daemon=True).start()
 
-    def _run_scan(self, host, ports, timeout, iface=None):
+    def _run_scan(self, host, ports, timeout, iface=None, run=None):
+        cancel = run.cancel if run else None
+        if cancel and cancel.is_set():
+            return
         def _progress(completed, total):
             pct = int(completed / total * 100) if total else 100
-            self._root.after(0, self._set_progress, pct)
+            post(self, run, self._set_progress, pct)
 
         try:
             from network.port_scanner import scan_ports
             scan_ports(host, ports, timeout=timeout, iface=iface,
-                       progress_callback=_progress,
-                       done_callback=lambda r: self._root.after(0, self._update_ui, r, adapters.route_hint(iface)))
+                       progress_callback=_progress, cancel=cancel,
+                       done_callback=lambda r: post(self, run, self._update_ui, r, adapters.route_hint(iface)))
         except Exception as exc:
-            self._root.after(0, self._scan_error, str(exc))
+            post(self, run, self._scan_error, str(exc))
 
     def _scan_error(self, message):
         self._status.configure(text="Scan failed. See the details below.", text_color=theme.ERROR)
