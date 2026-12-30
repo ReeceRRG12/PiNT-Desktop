@@ -1,7 +1,7 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-2.1.1-blue)
+![Source version](https://img.shields.io/badge/source-2.1.2-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20FDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
@@ -131,6 +131,11 @@ when to connect. Desktop sends no credentials.
 - The system option opens macOS Terminal or, on Windows, PuTTY if available,
   then Windows OpenSSH or Telnet. System Telnet needs a client installed.
   Intel Macs and Macs running an earlier macOS always use the system option.
+
+## What's new in 2.1.2
+
+- Stopping an iPerf3 test on a Mac no longer lists it as failed when iPerf3 closes at the same moment. Timed-out tests, the temporary server and AV video path steps get the same fix.
+- Nothing else has changed since 2.1.1. See the [2.1.2 release notes](docs/release-notes-2.1.2.md).
 
 ## What's new in 2.1.1
 
@@ -508,6 +513,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v2.1.2](docs/release-notes-2.1.2.md)** | Correct result when you stop an iPerf3 test on a Mac |
 | **[v2.1.1](docs/release-notes-2.1.1.md)** | Fixes from a full review: Port ID capture, damaged announcements and several addresses, Listener storms and duplicates, Tap clock results, SNMP WALK limits and Windows terminals |
 | **[v2.1.0](docs/release-notes-2.1.0.md)** | Passive traffic graphs and suspected storm diagnostics in PiNT Listener |
 | **[v2.0.9](docs/release-notes-2.0.9.md)** | PiNT Listener for passive ARP diagnostics and safer discovery results |
@@ -586,6 +592,7 @@ PiNT-Desktop/
 - [x] **[v2.0.9 PiNT Listener](docs/listener.md)** adds passive ARP listening and possible duplicate address warnings.
 - [x] **[v2.1.0 PiNT Listener](docs/listener.md)** adds passive traffic graphs and configurable suspected storm alerts.
 - [x] **[v2.1.1](docs/release-notes-2.1.1.md)** fixes Port ID, Listener, Tap, SNMP, Flow hold and Windows terminal faults found in a full review.
+- [x] **[v2.1.2](docs/release-notes-2.1.2.md)** lists a stopped iPerf3 test correctly on a Mac.
 - [ ] **[Further neighbour evidence](docs/port-id.md#future-coverage)** for review only. Assess LLDP-MED, then EDP and SONMP/TDP.
 - [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation
 
