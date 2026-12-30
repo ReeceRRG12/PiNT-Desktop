@@ -6,7 +6,7 @@ measurement executable and its runtime carry their own notices.
 
 ## OpenSSL
 
-Desktop 2.0.9 packages [OpenSSL 3.5.10](https://github.com/openssl/openssl/releases/tag/openssl-3.5.10)
+Desktop 2.1.0 packages [OpenSSL 3.5.10](https://github.com/openssl/openssl/releases/tag/openssl-3.5.10)
 with Python and also links it statically into cryptography 50.0.2 for PiNT Flow.
 Copyright The OpenSSL Project Authors. See the [Apache 2.0 licence](OPENSSL-LICENSE.txt)
 included with the app. The release build uses unmodified OpenSSL source and disables
