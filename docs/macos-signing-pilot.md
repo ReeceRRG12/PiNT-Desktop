@@ -1,4 +1,4 @@
-# PiNT Desktop private macOS signing pilot
+# PiNT Desktop protected macOS signing
 
 This manual workflow has no release, tag, updater publication or website step.
 Never replace a published version. The pilot carries the existing version to
@@ -19,7 +19,7 @@ version, fresh verification and separate approval.
    It is separately revocable and isn't limited to notarization. Use the
    enrolled email and ten-character Team ID from [Membership details](https://developer.apple.com/account).
    Never enter the main account password in GitHub. Revoke this app-specific
-   password after the pilot. Keep the password-protected export outside Git.
+   password after the approved signing work. Keep the password-protected export outside Git.
 3. On your own Mac, use authenticated GitHub CLI. Replace the file path,
    run one line at a time and stop on errors. For the interactive prompts enter
    the export password, email, Team ID, app-specific password and finally
@@ -41,7 +41,7 @@ gh secret list -R ReeceRRG12/PiNT-Desktop -e macos-signing-pilot
 ## Approval and acceptance
 
 After owner approval and reviewed integration into main, Reece selects
-Actions → Private macOS signing pilot → Run workflow → main → arm64.
+Actions → Protected macOS signing → Run workflow → main → arm64.
 Logs and the unsigned build artifact are public. The build uses the normal
 dependency recipe with version ranges. Inspect the source, dependency
 resolution and candidate before approving the signing job. Keep debug logging
@@ -70,8 +70,40 @@ OS, hardware, digests and outcomes. Obtain separate approval for live testing.
 Only after successful Apple Silicon acceptance, set the **repository Actions
 variable** PILOT_ARM64_ACCEPTED_SHA to the approved full commit SHA, obtain
 approval for Intel and dispatch x64 on the same main commit. Repeat on Intel
-and remove the variable. Delete the environment secrets when finished.
+and remove the variable after approval. Retire the secrets when signing work ends.
 No workflow step writes a release or grants write access to repository contents.
+
+## Release candidates
+
+Use a fresh patch version for changed packages. Check that the proposed tag
+and release are unused and that the version agrees across updater.py,
+pint-macos.spec, version_info.txt and THIRD_PARTY.md. Keep Windows packaging
+unchanged. The earlier pilot’s signature cannot cover a changed version.
+
+1. With direct approval, push the reviewed main commit with `[skip ci]` and
+   dispatch the existing Windows workflow once and **Protected macOS signing**
+   once on that commit. Choose `release-both` with the full commit in
+   `release_sha`. Do not set a new pilot acceptance variable for this mode.
+2. Confirm both run SHAs. Both Mac builders run the hosted regression and
+   packaged iPerf3 loopback checks before signing is eligible. Review both
+   signing jobs for the same commit in the protected environment. They can
+   run in parallel. Stop if either platform fails.
+3. Verify the two encrypted-release artifacts and their image digests against
+   the signing logs. Keep each private-pilot.dmg in a separate directory.
+   The owner opens each transport image locally. Match both receipt commits
+   and both SHA256SUMS files. Only use the final DMG and ZIP from each
+   encrypted image. Do not publish transport images, receipts, unsigned
+   build artifacts or individual Mac manifests.
+4. Stage those four unchanged files alongside the versioned Windows EXE,
+   engine notices and matching Cygwin source. Check signatures, tickets,
+   processor, versions, packaged modules and licence files. Compare the app
+   in each ZIP with its DMG. Generate one SHA256SUMS.txt over the seven
+   payloads. Verify the eight draft assets, sizes, digests, target commit
+   and updater choices. Stop on any discrepancy.
+5. Publication requires explicit owner authority. Move stable and the fresh
+   tag to the verified commit, publish only the checked draft and download
+   all eight files again for verification. Update the website and reliability
+   record with this release’s evidence and remaining limits.
 
 [Apple signing](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac)
 · [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)

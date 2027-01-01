@@ -32,6 +32,19 @@ class PilotTests(unittest.TestCase):
         for action in re.findall(r"uses: (\S+)", workflow):
             self.assertRegex(action, r"^actions/[\w-]+@[a-f0-9]{40}$")
 
+    def test_release_binds_both_architectures_to_one_reviewed_commit(self):
+        workflow = Path(".github/workflows/macos-signing-pilot.yml").read_text()
+        self.assertIn("inputs.architecture == 'release-both' && inputs.release_sha == github.sha", workflow)
+        build, sign = workflow.split("\n  sign:")
+        self.assertIn("needs: build", sign)
+        for job in (build, sign):
+            self.assertIn("""inputs.architecture == 'release-both' && '["arm64","x64"]'""", job)
+            self.assertIn("name: unsigned-candidate-${{ matrix.architecture }}", job)
+            self.assertIn("matrix.architecture == 'arm64' && 'macos-15' || 'macos-15-intel'", job)
+        self.assertIn("PILOT_ARCH: ${{ matrix.architecture }}", sign)
+        self.assertIn("path: private-pilot.dmg", sign)
+        self.assertNotIn("gh release", workflow)
+
     def test_codesign_diagnostics_never_echo_raw_values(self):
         for message, reason in ((b"unable to build chain to self-signed root", "certificate chain"),
                                 (b"errSecInternalComponent", "internal security error"),

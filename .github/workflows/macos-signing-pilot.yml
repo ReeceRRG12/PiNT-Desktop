@@ -1,13 +1,17 @@
-name: Private macOS signing pilot
+name: Protected macOS signing
 on:
   workflow_dispatch:
     inputs:
       architecture:
         type: choice
-        description: Intel requires prior arm64 acceptance for this commit
-        options: [arm64, x64]
+        description: Single pilot or both release packages for a reviewed commit
+        options: [arm64, x64, release-both]
         required: true
         default: arm64
+      release_sha:
+        description: Full reviewed main commit for release-both
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -24,8 +28,15 @@ jobs:
       github.actor == 'ReeceRRG12' && github.triggering_actor == 'ReeceRRG12' &&
       github.run_attempt == '1' &&
       (inputs.architecture == 'arm64' ||
-       (inputs.architecture == 'x64' && vars.PILOT_ARM64_ACCEPTED_SHA == github.sha))
-    runs-on: ${{ inputs.architecture == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+       (inputs.architecture == 'x64' && vars.PILOT_ARM64_ACCEPTED_SHA == github.sha) ||
+       (inputs.architecture == 'release-both' && inputs.release_sha == github.sha))
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: >-
+          ${{ fromJSON(inputs.architecture == 'release-both' && '["arm64","x64"]' ||
+                      inputs.architecture == 'arm64' && '["arm64"]' || '["x64"]') }}
+    runs-on: ${{ matrix.architecture == 'arm64' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -34,7 +45,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.14.11'
-          architecture: ${{ inputs.architecture }}
+          architecture: ${{ matrix.architecture }}
       - name: Build and check the public unsigned candidate without secrets
         run: |
           python scripts/build_cryptography.py
@@ -49,10 +60,17 @@ jobs:
           python -I -B scripts/check_desktop_offline.py
           python -I -B scripts/check_flow_memory.py
           python -B -m unittest discover -s tests -p test_macos_pilot.py
+      - name: Confirm packaged iPerf3 and run full regression suite on release builders
+        if: inputs.architecture == 'release-both'
+        run: |
+          export PINT_TEST_IPERF3="$PWD/dist/PiNT.app/Contents/Frameworks/engine/iperf3"
+          python -m unittest discover -s tests -v
+      - name: Archive candidate preserving symlinks
+        run: |
           ditto -c -k --sequesterRsrc --keepParent dist/PiNT.app candidate.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: unsigned-candidate
+          name: unsigned-candidate-${{ matrix.architecture }}
           path: candidate.zip
           if-no-files-found: error
           retention-days: 1
@@ -60,10 +78,16 @@ jobs:
   sign:
     needs: build
     env:
-      PILOT_ARCH: ${{ inputs.architecture }}
+      PILOT_ARCH: ${{ matrix.architecture }}
     if: github.run_attempt == '1' && github.triggering_actor == 'ReeceRRG12'
     environment: macos-signing-pilot
-    runs-on: ${{ inputs.architecture == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: >-
+          ${{ fromJSON(inputs.architecture == 'release-both' && '["arm64","x64"]' ||
+                      inputs.architecture == 'arm64' && '["arm64"]' || '["x64"]') }}
+    runs-on: ${{ matrix.architecture == 'arm64' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 95
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -71,7 +95,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: unsigned-candidate
+          name: unsigned-candidate-${{ matrix.architecture }}
           path: input
       - name: Inspect candidate without credentials
         run: |
@@ -90,7 +114,7 @@ jobs:
         run: python3 -I -B scripts/check_tls.py extracted/PiNT.app/Contents/MacOS/PiNT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: encrypted-pilot-${{ inputs.architecture }}-${{ github.run_id }}
+          name: encrypted-${{ inputs.architecture == 'release-both' && 'release' || 'pilot' }}-${{ matrix.architecture }}-${{ github.run_id }}
           path: private-pilot.dmg
           if-no-files-found: error
           retention-days: 1

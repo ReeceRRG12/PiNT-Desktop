@@ -1,7 +1,7 @@
 # Pi Network Tools - PiNT Desktop 🍺  
 Formerly PiNT-Portable and Port Identifier.
 
-![Source version](https://img.shields.io/badge/source-2.1.2-blue)
+![Source version](https://img.shields.io/badge/source-2.1.3-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![Protocol](https://img.shields.io/badge/protocols-LLDP%20%7C%20CDP%20%7C%20FDP%20%7C%20mDNS%20%7C%20ARP%20%7C%20SNMP-green)
 [![Website](https://img.shields.io/badge/website-pinetworktools.com-blue)](https://pinetworktools.com)
@@ -83,7 +83,7 @@ or credentials to GitHub. Checks use the system internet connection.
 
 If a download cannot be verified, PiNT discards it. Use a local Downloads
 folder if a removable drive cannot preserve internet download information.
-The SHA-256 check detects corruption. Publisher signing remains a separate step.
+The SHA-256 check detects corruption. On Mac, macOS also verifies the app’s signature.
 
 ---
 
@@ -106,11 +106,10 @@ PiNT does not change capture permissions. Ordinary TCP/SNMP queries and reading 
 IP configuration do not require raw packet access. If access is missing, capture
 panels report a setup error rather than a misleading empty result.
 
-The Windows executable is unsigned. Mac builds are ad-hoc signed,
-**not** Apple Developer ID signed or notarized, so operating-system security
-warnings or launch restrictions may apply. CI builds Windows x64, Apple Silicon
-and Intel packages and runs offline tests. Physical network capture acceptance
-testing and Apple distribution signing/notarisation remain outstanding.
+The Windows executable remains unsigned. Starting with 2.1.3, the official
+Mac release packages use Apple Developer ID signing and notarisation. The
+updater ZIP contains the same signed, stapled app as the DMG for your Mac.
+Use the release downloads above. Ordinary CI builds are for validation only.
 
 ### Opening a terminal from Port ID
 
@@ -131,6 +130,11 @@ when to connect. Desktop sends no credentials.
 - The system option opens macOS Terminal or, on Windows, PuTTY if available,
   then Windows OpenSSH or Telnet. System Telnet needs a client installed.
   Intel Macs and Macs running an earlier macOS always use the system option.
+
+## What's new in 2.1.3
+
+- Developer ID signing and Apple notarisation for the Apple Silicon and Intel Mac downloads.
+- No feature changes. See the [2.1.3 release notes](docs/release-notes-2.1.3.md).
 
 ## What's new in 2.1.2
 
@@ -513,6 +517,7 @@ PiNT-Desktop/
 | v1.2    | ARP Scanner, Port Scanner and SNMP Query tabs; dependency-free SNMP v1/v2c engine; unified cyan icon tinting |
 | v1.3    | Internal code refactor: centralised theme tokens, shared widget helpers in `gui/widgets.py`, scanners grouped into a `network/` package |
 | v1.4    | ARP tab XLSX export for PiNT Live: flat IP / MAC / Hostname workbook in the schema PiNT Live's *Load ARP List…* sidebar consumes |
+| **[v2.1.3](docs/release-notes-2.1.3.md)** | Signed and notarised Mac downloads |
 | **[v2.1.2](docs/release-notes-2.1.2.md)** | Correct result when you stop an iPerf3 test on a Mac |
 | **[v2.1.1](docs/release-notes-2.1.1.md)** | Fixes from a full review: Port ID capture, damaged announcements and several addresses, Listener storms and duplicates, Tap clock results, SNMP WALK limits and Windows terminals |
 | **[v2.1.0](docs/release-notes-2.1.0.md)** | Passive traffic graphs and suspected storm diagnostics in PiNT Listener |
@@ -593,8 +598,9 @@ PiNT-Desktop/
 - [x] **[v2.1.0 PiNT Listener](docs/listener.md)** adds passive traffic graphs and configurable suspected storm alerts.
 - [x] **[v2.1.1](docs/release-notes-2.1.1.md)** fixes Port ID, Listener, Tap, SNMP, Flow hold and Windows terminal faults found in a full review.
 - [x] **[v2.1.2](docs/release-notes-2.1.2.md)** lists a stopped iPerf3 test correctly on a Mac.
+- [x] **[v2.1.3](docs/release-notes-2.1.3.md)** adds Developer ID signing and notarisation for Mac releases.
 - [ ] **[Further neighbour evidence](docs/port-id.md#future-coverage)** for review only. Assess LLDP-MED, then EDP and SONMP/TDP.
-- [ ] **Further platform acceptance**: physical network testing and Apple distribution signing/notarisation
+- [ ] **Further platform acceptance**: physical network testing, Intel hardware, manual Mac ZIP launch and preference persistence
 
 ---
 
