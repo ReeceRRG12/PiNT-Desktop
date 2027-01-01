@@ -32,8 +32,18 @@ class PilotTests(unittest.TestCase):
         for action in re.findall(r"uses: (\S+)", workflow):
             self.assertRegex(action, r"^actions/[\w-]+@[a-f0-9]{40}$")
 
+    def test_codesign_diagnostics_never_echo_raw_values(self):
+        for message, reason in ((b"unable to build chain to self-signed root", "certificate chain"),
+                                (b"errSecInternalComponent", "internal security error"),
+                                (b"unrecognized response", "unknown")):
+            args = ("codesign", "--sign", "private", "/private/path.so")
+            self.assertEqual(pilot.codesign_failure(args, b"private " + message),
+                             f"codesign sign failed for extension ({reason})")
+
     def test_interrupted_import_deletes_keychain_and_export(self):
         def fail(*args):
+            if args[1] == "list-keychains":
+                return '"/original chain"'
             if args[1] == "create-keychain":
                 args[-1].touch()
             elif args[1] == "import":
@@ -43,6 +53,10 @@ class PilotTests(unittest.TestCase):
         self.conf[pilot.KEYS[0]] = "YWJj"
         with self.assertRaises(SystemExit), pilot.identity(self.work, self.conf):
             self.fail()
+        changes = [c.args[5:] for c in self.run.call_args_list
+                   if c.args[1] == "list-keychains" and "-s" in c.args]
+        self.assertEqual(changes, [(self.work / "pilot.keychain-db", "/original chain"),
+                                   ("/original chain",)])
         self.assertEqual(self.run.call_args.args[1], "delete-keychain")
         self.assertFalse((self.work / "import.p12").exists())
 

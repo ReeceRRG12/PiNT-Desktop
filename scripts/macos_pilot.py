@@ -10,6 +10,7 @@ import plistlib
 import re
 import secrets
 import signal
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -24,9 +25,32 @@ def require(ok, message):
         raise SystemExit(message)
 
 
+def codesign_failure(args, stderr):
+    # Allowlist fixed labels only. Apple diagnostics can include identity details.
+    categories = (
+        (b"unable to build chain", "certificate chain"),
+        (b"not trusted", "certificate trust"),
+        (b"no identity found", "identity lookup"),
+        (b"could not be found in the keychain", "keychain lookup"),
+        (b"user interaction is not allowed", "key access"),
+        (b"errsecinternalcomponent", "internal security error"),
+        (b"timestamp service", "timestamp service"),
+        (b"resource fork", "resource metadata"),
+        (b"bundle format", "bundle layout"),
+        (b"not signed at all", "missing signature"),
+    )
+    reason = next((label for marker, label in categories if marker in stderr.lower()), "unknown")
+    operation = "sign" if "--sign" in args else "verify" if "--verify" in args else "inspect"
+    kind = {".so": "extension", ".dylib": "library", ".framework": "framework",
+            ".app": "app", ".dmg": "image"}.get(Path(args[-1]).suffix, "native binary")
+    return f"codesign {operation} failed for {kind} ({reason})"
+
+
 def run(*args, data=b"", cwd=None):
     # Commands may contain private arguments. Never log argv, output or exceptions.
     result = subprocess.run(args, input=data, capture_output=True, cwd=cwd)
+    if result.returncode and args[0] == "codesign":
+        raise SystemExit(codesign_failure(args, result.stderr))
     require(result.returncode == 0, f"{args[0]} failed ({result.returncode})")
     # codesign writes display information to stderr. Keep diagnostics out of JSON/plist.
     output = result.stderr if args[:2] == ("codesign", "-dvvv") else result.stdout
@@ -68,11 +92,16 @@ def inventory(app):
 @contextmanager
 def identity(work, conf):
     chain = work / "pilot.keychain-db"
+    search = ("security", "list-keychains", "-d", "user")
+    original = shlex.split(run(*search))
     password = secrets.token_hex(32)
     p12 = work / "import.p12"
     p12.write_bytes(base64.b64decode(conf[KEYS[0]], validate=True))
     try:
         run("security", "create-keychain", "-p", password, chain)
+        # Include the temporary keychain in Security.framework's search list.
+        # Keep the existing intermediates and still scope codesign to this keychain.
+        run(*search, "-s", chain, *original)
         run("security", "set-keychain-settings", "-lut", "7200", chain)
         run("security", "unlock-keychain", "-p", password, chain)
         run("security", "import", p12, "-k", chain, "-P", conf[KEYS[1]],
@@ -88,7 +117,10 @@ def identity(work, conf):
     finally:
         p12.unlink(missing_ok=True)
         if chain.exists():
-            run("security", "delete-keychain", chain)
+            try:
+                run(*search, "-s", *original)
+            finally:
+                run("security", "delete-keychain", chain)
 
 
 def verify(path, team, runtime=True):
