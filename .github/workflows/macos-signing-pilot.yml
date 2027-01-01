@@ -1,0 +1,96 @@
+name: Private macOS signing pilot
+on:
+  workflow_dispatch:
+    inputs:
+      architecture:
+        type: choice
+        description: Intel requires prior arm64 acceptance for this commit
+        options: [arm64, x64]
+        required: true
+        default: arm64
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-signing-pilot
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'ReeceRRG12/PiNT-Desktop' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'ReeceRRG12' && github.triggering_actor == 'ReeceRRG12' &&
+      github.run_attempt == '1' &&
+      (inputs.architecture == 'arm64' ||
+       (inputs.architecture == 'x64' && vars.PILOT_ARM64_ACCEPTED_SHA == github.sha))
+    runs-on: ${{ inputs.architecture == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.14.11'
+          architecture: ${{ inputs.architecture }}
+      - name: Build and check the public unsigned candidate without secrets
+        run: |
+          python scripts/build_cryptography.py
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python -c "import pint, psutil, network.platform_info, network.arp_scanner"
+          python scripts/build_iperf.py
+          python -m PyInstaller --noconfirm pint-macos.spec
+          codesign --verify --deep --strict dist/PiNT.app
+          python scripts/check_tls.py dist/PiNT.app/Contents/MacOS/PiNT
+          test -s dist/PiNT.app/Contents/Resources/engine/IPERF3-LICENSE.txt
+          python -I -B scripts/check_desktop_offline.py
+          python -I -B scripts/check_flow_memory.py
+          python -B -m unittest discover -s tests -p test_macos_pilot.py
+          ditto -c -k --sequesterRsrc --keepParent dist/PiNT.app candidate.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-candidate
+          path: candidate.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    env:
+      PILOT_ARCH: ${{ inputs.architecture }}
+    if: github.run_attempt == '1' && github.triggering_actor == 'ReeceRRG12'
+    environment: macos-signing-pilot
+    runs-on: ${{ inputs.architecture == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: unsigned-candidate
+          path: input
+      - name: Inspect candidate without credentials
+        run: |
+          ditto -x -k input/candidate.zip extracted
+          /usr/bin/python3 -I -B scripts/macos_pilot.py inspect
+      - name: Sign, notarize and seal
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          PILOT_ARCHIVE_PASSWORD: ${{ secrets.PILOT_ARCHIVE_PASSWORD }}
+        run: /usr/bin/python3 -I -B scripts/macos_pilot.py sign
+      - name: Check hardened app after credential cleanup
+        run: python3 -I -B scripts/check_tls.py extracted/PiNT.app/Contents/MacOS/PiNT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: encrypted-pilot-${{ inputs.architecture }}-${{ github.run_id }}
+          path: private-pilot.dmg
+          if-no-files-found: error
+          retention-days: 1

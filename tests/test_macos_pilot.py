@@ -1,0 +1,104 @@
+"""Offline pilot checks. No Keychain access, Apple calls or real signing."""
+from contextlib import nullcontext
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from scripts import macos_pilot as pilot
+import updater
+
+
+class PilotTests(unittest.TestCase):
+    def setUp(self):
+        self.run = self.enterContext(patch.object(pilot, "run"))
+        self.work = Path(self.enterContext(TemporaryDirectory()))
+        self.conf = dict.fromkeys(pilot.KEYS, "fixture")
+
+    def test_workflow(self):
+        workflow = Path(".github/workflows/macos-signing-pilot.yml").read_text()
+        self.assertEqual(workflow.split("on:\n", 1)[1].splitlines()[0], "  workflow_dispatch:")
+        self.assertIn("github.ref == 'refs/heads/main'", workflow)
+        self.assertIn("vars.PILOT_ARM64_ACCEPTED_SHA == github.sha", workflow)
+        self.assertNotIn("write", workflow)
+        build, sign = workflow.split("\n  sign:")
+        self.assertNotIn("secrets.", build)
+        self.assertIn("environment: macos-signing-pilot", sign)
+        self.assertEqual(set(re.findall(r"secrets\.(\w+)", sign)), set(pilot.KEYS))
+        for action in re.findall(r"uses: (\S+)", workflow):
+            self.assertRegex(action, r"^actions/[\w-]+@[a-f0-9]{40}$")
+
+    def test_interrupted_import_deletes_keychain_and_export(self):
+        def fail(*args):
+            if args[1] == "create-keychain":
+                args[-1].touch()
+            elif args[1] == "import":
+                raise SystemExit("fixture")
+
+        self.run.side_effect = fail
+        self.conf[pilot.KEYS[0]] = "YWJj"
+        with self.assertRaises(SystemExit), pilot.identity(self.work, self.conf):
+            self.fail()
+        self.assertEqual(self.run.call_args.args[1], "delete-keychain")
+        self.assertFalse((self.work / "import.p12").exists())
+
+    def test_notary_must_accept(self):
+        for status in ("Invalid", "In Progress", "Rejected", None):
+            self.run.return_value = json.dumps(dict(id="example", status=status))
+            with self.assertRaises(SystemExit):
+                pilot.notarize("a.zip", "a.app", self.conf)
+        self.assertTrue(all(c.args[1] == "notarytool" for c in self.run.call_args_list))
+
+    def test_reject_missing_runtime_team_or_timestamp(self):
+        lines = ["Authority=Developer ID Application: Fixture", "TeamIdentifier=fixture",
+                 "Timestamp=fixture", "flags=0x10000(runtime)"]
+        for missing in lines:
+            self.run.return_value = "\n".join(x for x in lines if x != missing)
+            with self.assertRaises(SystemExit):
+                pilot.verify("path", "fixture")
+
+    def test_packaging_order_and_updater(self):
+        def respond(*args, **kwargs):
+            if args[1:3] == ("notarytool", "submit"):
+                return json.dumps(dict(id="fixture", status="Accepted"))
+            if args[1] == "isencrypted":
+                return plistlib.dumps({"encrypted": True, "passphrase-count": 1}).decode()
+            return ""
+
+        self.run.side_effect = respond
+        self.enterContext(patch("builtins.print"))
+        for name in ("verify", "check_app"):
+            self.enterContext(patch.object(pilot, name))
+        self.enterContext(patch.object(pilot, "identity", return_value=nullcontext(())))
+        self.enterContext(patch.object(os, "readlink", return_value="/Applications"))
+        self.enterContext(patch.object(Path, "read_bytes", return_value=b"fixture"))
+        version = updater.APP_VERSION
+        for machine, arch in (("arm64", "arm64"), ("x86_64", "x64")):
+            self.run.reset_mock()
+            folder = self.work / arch
+            folder.mkdir()
+            with patch.object(pilot.platform, "machine", return_value=machine), \
+                    patch.dict(os.environ, PILOT_ARCH=arch, GITHUB_SHA="fixture"):
+                pilot.package(folder, self.conf, version, [pilot.APP])
+            calls = [c.args for c in self.run.call_args_list]
+            zipped = folder / "assets" / f"PiNT-{version}-macos-{arch}.zip"
+            dmg = zipped.with_suffix(".dmg")
+            positions = [next(i for i, c in enumerate(calls) if c[0] == cmd and c[-1] == path)
+                         for cmd, path in (("ditto", folder / "submission.zip"),
+                                           ("xcrun", pilot.APP), ("ditto", zipped),
+                                           ("codesign", dmg), ("xcrun", dmg),
+                                           ("hdiutil", Path("private-pilot.dmg")))]
+            self.assertEqual(positions, sorted(positions))
+            self.assertEqual([c[3] for c in calls if c[1:3] == ("notarytool", "submit")],
+                             [folder / "submission.zip", dmg])
+            url = f"https://github.com/{updater.REPOSITORY}/releases/download/v{version}/{zipped.name}"
+            asset = dict(name=zipped.name, state="uploaded", size=1048576,
+                         digest="sha256:" + "1" * 64, browser_download_url=url)
+            release = dict(draft=False, prerelease=False, tag_name="v" + version, assets=[asset])
+            self.assertIsNone(updater.parse_release(release, "darwin", machine))
+            with patch.object(updater, "APP_VERSION", "1.0.0"):
+                self.assertEqual(updater.parse_release(release, "darwin", machine).url, url)
